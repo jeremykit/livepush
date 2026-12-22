@@ -25,6 +25,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -93,7 +94,11 @@ class StreamingService : Service() {
     private fun updateNotification(contentText: String? = null) {
         if (!canPostNotification()) return
         val text = contentText ?: getString(R.string.notification_text)
-        NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, createNotification(text))
+        try {
+            NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, createNotification(text))
+        } catch (e: SecurityException) {
+            Timber.e(e, "Failed to update streaming notification")
+        }
     }
 
     private fun canPostNotification(): Boolean {
