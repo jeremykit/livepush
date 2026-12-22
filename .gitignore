@@ -92,3 +92,4 @@ lint/tmp/
 
 # WorkBuddy local data
 .workbuddy/
+.worktrees/

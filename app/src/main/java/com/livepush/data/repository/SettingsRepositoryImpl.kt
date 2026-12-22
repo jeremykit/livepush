@@ -205,10 +205,6 @@ class SettingsRepositoryImpl @Inject constructor(
 
     private fun <T : Enum<T>> parseEnum(value: String?, clazz: Class<T>, default: T): T {
         if (value.isNullOrBlank()) return default
-        return try {
-            Enum.valueOf(clazz, value)
-        } catch (e: IllegalArgumentException) {
-            default
-        }
+        return clazz.enumConstants?.firstOrNull { it.name == value } ?: default
     }
 }
