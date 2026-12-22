@@ -20,6 +20,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Notifications for foreground streaming service -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- Vibration for QR scan feedback -->
     <uses-permission android:name="android.permission.VIBRATE" />
 

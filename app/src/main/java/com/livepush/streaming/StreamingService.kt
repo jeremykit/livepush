@@ -1,14 +1,18 @@
 package com.livepush.streaming
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.livepush.R
 import com.livepush.app.MainActivity
 import com.livepush.domain.model.StreamState
@@ -35,12 +39,10 @@ class StreamingService : Service() {
     lateinit var mStreamManager: StreamManager
 
     private val mServiceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private var mNotificationManager: NotificationManager? = null
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        mNotificationManager = getSystemService(NotificationManager::class.java)
         observeStreamState()
     }
 
@@ -71,24 +73,33 @@ class StreamingService : Service() {
                         } else {
                             getString(R.string.reconnect_attempt, state.attempt, state.maxAttempts)
                         }
-                        mNotificationManager?.notify(
-                            NOTIFICATION_ID,
-                            createNotification(getString(R.string.reconnecting) + " " + attempt)
-                        )
+                        updateNotification(getString(R.string.reconnecting) + " " + attempt)
                     }
                     is StreamState.Streaming -> {
                         val text = getString(
                             R.string.notification_streaming_format,
                             formatDuration(stats.duration)
                         )
-                        mNotificationManager?.notify(NOTIFICATION_ID, createNotification(text))
+                        updateNotification(text)
                     }
                     else -> {
-                        mNotificationManager?.notify(NOTIFICATION_ID, createNotification())
+                        updateNotification()
                     }
                 }
             }
         }
+    }
+
+    private fun updateNotification(contentText: String? = null) {
+        if (!canPostNotification()) return
+        val text = contentText ?: getString(R.string.notification_text)
+        NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, createNotification(text))
+    }
+
+    private fun canPostNotification(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
     }
 
     private fun formatDuration(millis: Long): String {
