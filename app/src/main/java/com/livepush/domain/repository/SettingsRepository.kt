@@ -9,25 +9,24 @@ interface SettingsRepository {
     suspend fun updateStreamConfig(config: StreamConfig)
     suspend fun getLastStreamUrl(): String?
     suspend fun setLastStreamUrl(url: String)
-<<<<<<< HEAD
     fun getReconnectionConfig(): Flow<ReconnectionConfig>
     suspend fun updateReconnectionConfig(config: ReconnectionConfig)
     fun getStreamConfirmationEnabled(): Flow<Boolean>
     suspend fun setStreamConfirmationEnabled(enabled: Boolean)
-=======
-    fun getStreamConfirmationEnabled(): Flow<Boolean>
-    suspend fun setStreamConfirmationEnabled(enabled: Boolean)
-    fun getReconnectionConfig(): Flow<ReconnectionConfig>
-    suspend fun updateReconnectionConfig(config: ReconnectionConfig)
->>>>>>> c4059d0c7434ae92f1973b9b2be54d064fd3f4f0
 
     // Network settings
     suspend fun getMaxReconnectAttempts(): Int
     suspend fun setMaxReconnectAttempts(attempts: Int)
     suspend fun getConnectionTimeout(): Int
     suspend fun setConnectionTimeout(timeout: Int)
-<<<<<<< HEAD
+    fun observeMaxReconnectAttempts(): Flow<Int>
+    fun observeConnectionTimeout(): Flow<Int>
+
+    // Advanced settings
+    fun getAutoReconnect(): Flow<Boolean>
+    suspend fun setAutoReconnect(enabled: Boolean)
+    fun getHardwareEncoder(): Flow<Boolean>
+    suspend fun setHardwareEncoder(enabled: Boolean)
+    fun getNoiseReduction(): Flow<Boolean>
+    suspend fun setNoiseReduction(enabled: Boolean)
 }
-=======
-}
->>>>>>> c4059d0c7434ae92f1973b9b2be54d064fd3f4f0

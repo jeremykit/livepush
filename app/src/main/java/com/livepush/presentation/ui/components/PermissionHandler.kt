@@ -21,12 +21,12 @@ import com.google.accompanist.permissions.MultiplePermissionsState
 import com.google.accompanist.permissions.rememberMultiplePermissionsState
 import com.livepush.R
 
-val CameraPermissions = listOf(
+val CAMERA_PERMISSIONS = listOf(
     Manifest.permission.CAMERA,
     Manifest.permission.RECORD_AUDIO
 )
 
-val ScannerPermissions = listOf(
+val SCANNER_PERMISSIONS = listOf(
     Manifest.permission.CAMERA
 )
 

@@ -3,6 +3,8 @@ package com.livepush.presentation.ui.scanner
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -39,6 +41,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,7 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.livepush.R
 import com.livepush.presentation.ui.components.QrScannerPreview
 import com.livepush.presentation.ui.components.RequirePermissions
-import com.livepush.presentation.ui.components.ScannerPermissions
+import com.livepush.presentation.ui.components.SCANNER_PERMISSIONS
 import com.livepush.presentation.viewmodel.ScannerViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,6 +72,13 @@ fun ScannerScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onImageSelected(uri)
+        }
+    }
 
     // 扫描成功震动反馈并返回
     LaunchedEffect(uiState.scanResult) {
@@ -109,7 +119,7 @@ fun ScannerScreen(
         modifier = modifier
     ) { paddingValues ->
         RequirePermissions(
-            permissions = ScannerPermissions,
+            permissions = SCANNER_PERMISSIONS,
             rationaleTitle = stringResource(R.string.permission_scanner_title),
             rationaleMessage = stringResource(R.string.permission_scanner_message)
         ) {
@@ -166,7 +176,7 @@ fun ScannerScreen(
 
                     // 从相册选择
                     TextButton(
-                        onClick = { viewModel.onImageSelected("") },
+                        onClick = { imagePickerLauncher.launch("image/*") },
                         modifier = Modifier.fillMaxWidth(0.6f)
                     ) {
                         Icon(
@@ -254,8 +264,18 @@ private fun ScanOverlay(modifier: Modifier = Modifier) {
         drawLine(primaryColor, Offset(left, top + boxSize - cornerLength), Offset(left, top + boxSize), strokeWidth)
         drawLine(primaryColor, Offset(left, top + boxSize), Offset(left + cornerLength, top + boxSize), strokeWidth)
         // 右下
-        drawLine(primaryColor, Offset(left + boxSize, top + boxSize - cornerLength), Offset(left + boxSize, top + boxSize), strokeWidth)
-        drawLine(primaryColor, Offset(left + boxSize - cornerLength, top + boxSize), Offset(left + boxSize, top + boxSize), strokeWidth)
+        drawLine(
+            primaryColor,
+            Offset(left + boxSize, top + boxSize - cornerLength),
+            Offset(left + boxSize, top + boxSize),
+            strokeWidth
+        )
+        drawLine(
+            primaryColor,
+            Offset(left + boxSize - cornerLength, top + boxSize),
+            Offset(left + boxSize, top + boxSize),
+            strokeWidth
+        )
 
         // 扫描线
         val lineY = top + boxSize * scanLinePosition

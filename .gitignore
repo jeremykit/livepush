@@ -89,3 +89,6 @@ lint/tmp/
 # Claude
 .claude/
 .auto-claude/
+
+# WorkBuddy local data
+.workbuddy/

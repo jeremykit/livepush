@@ -45,7 +45,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.livepush.R
 import com.livepush.domain.model.StreamProtocol
 import com.livepush.presentation.viewmodel.HomeViewModel
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -105,12 +104,7 @@ fun HomeScreen(
                     onValueChange = { viewModel.updateStreamUrl(it) },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = {
-                        Text(
-                            if (uiState.selectedProtocol == StreamProtocol.RTMP)
-                                "rtmp://server/live/stream"
-                            else
-                                "wss://server/signaling"
-                        )
+                        Text("rtmp://server/live/stream")
                     },
                     singleLine = true,
                     isError = uiState.errorMessage != null,
@@ -155,10 +149,17 @@ fun HomeScreen(
                                 index = index,
                                 count = StreamProtocol.entries.size
                             ),
+                            enabled = protocol == StreamProtocol.RTMP,
                             onClick = { viewModel.updateProtocol(protocol) },
                             selected = protocol == uiState.selectedProtocol
                         ) {
-                            Text(protocol.name)
+                            Text(
+                                if (protocol == StreamProtocol.RTMP) {
+                                    stringResource(R.string.protocol_rtmp)
+                                } else {
+                                    stringResource(R.string.protocol_webrtc_soon)
+                                }
+                            )
                         }
                     }
                 }
@@ -169,11 +170,7 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(
                     onClick = {
-                        kotlinx.coroutines.MainScope().launch {
-                            if (viewModel.saveAndNavigate()) {
-                                onNavigateToStream(uiState.streamUrl)
-                            }
-                        }
+                        viewModel.submitStream(onNavigateToStream)
                     },
                     modifier = Modifier
                         .fillMaxWidth()

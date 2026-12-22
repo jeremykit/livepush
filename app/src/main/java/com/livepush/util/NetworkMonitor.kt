@@ -15,22 +15,21 @@ import javax.inject.Singleton
 
 @Singleton
 class NetworkMonitor @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val mContext: Context
 ) {
-    private val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-
-    private val _isConnected = MutableStateFlow(isCurrentlyConnected())
-    val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
-
-    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+    private val mConnectivityManager =
+        mContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private val mIsConnected = MutableStateFlow(isCurrentlyConnected())
+    val isConnected: StateFlow<Boolean> = mIsConnected.asStateFlow()
+    private val mNetworkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             Timber.d("Network available: $network")
-            _isConnected.value = true
+            mIsConnected.value = true
         }
 
         override fun onLost(network: Network) {
             Timber.d("Network lost: $network")
-            _isConnected.value = false
+            mIsConnected.value = false
         }
     }
 
@@ -38,22 +37,24 @@ class NetworkMonitor @Inject constructor(
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
-        connectivityManager.registerNetworkCallback(request, networkCallback)
-        Timber.d("NetworkMonitor initialized, connected: ${_isConnected.value}")
+        mConnectivityManager.registerNetworkCallback(request, mNetworkCallback)
+        Timber.d("NetworkMonitor initialized, connected: ${mIsConnected.value}")
     }
 
     private fun isCurrentlyConnected(): Boolean {
-        val activeNetwork = connectivityManager.activeNetwork ?: return false
-        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
+        val activeNetwork = mConnectivityManager.activeNetwork ?: return false
+        val capabilities = mConnectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     fun unregister() {
         try {
-            connectivityManager.unregisterNetworkCallback(networkCallback)
+            mConnectivityManager.unregisterNetworkCallback(mNetworkCallback)
             Timber.d("NetworkMonitor unregistered")
-        } catch (e: Exception) {
+        } catch (e: IllegalArgumentException) {
             Timber.e(e, "Failed to unregister NetworkMonitor")
+        } catch (e: SecurityException) {
+            Timber.e(e, "Network state permission denied")
         }
     }
 }

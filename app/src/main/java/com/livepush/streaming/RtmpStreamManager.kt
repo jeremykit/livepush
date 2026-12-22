@@ -1,6 +1,7 @@
 package com.livepush.streaming
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioFormat
 import android.os.Build
 import android.view.SurfaceView
@@ -36,47 +37,53 @@ import javax.inject.Singleton
 
 @Singleton
 class RtmpStreamManager @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val audioHealthMonitor: AudioHealthMonitor,
-    private val audioCaptureManager: AudioCaptureManager,
-    private val bufferReleaseManager: BufferReleaseManager
+    @ApplicationContext private val mContext: Context,
+    private val mAudioHealthMonitor: AudioHealthMonitor,
+    private val mAudioCaptureManager: AudioCaptureManager,
+    private val mBufferReleaseManager: BufferReleaseManager
 ) : StreamManager, ConnectChecker {
 
-    private var rtmpCamera: RtmpCamera1? = null
-    private var surfaceView: SurfaceView? = null
-    private var currentConfig: StreamConfig = StreamConfig()
+    companion object {
+        private const val BASE_RECONNECTION_DELAY = 2
+        private const val MAX_RECONNECTION_DELAY = 30
+        private const val RECONNECT_PAUSE_MS = 500L
+        private const val STATS_INTERVAL_MS = 1000L
+    }
 
-    private val _streamState = MutableStateFlow<StreamState>(StreamState.Idle)
-    override val streamState: StateFlow<StreamState> = _streamState.asStateFlow()
-
-    private val _streamStats = MutableStateFlow(StreamStats())
-    override val streamStats: StateFlow<StreamStats> = _streamStats.asStateFlow()
-
-    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private var statsJob: Job? = null
-    private var reconnectionJob: Job? = null
-    private var streamStartTime: Long = 0L
-    private var streamUrl: String? = null
-    private var reconnectionAttempt: Int = 0
+    private var mRtmpCamera: RtmpCamera1? = null
+    private var mCurrentConfig: StreamConfig = StreamConfig()
+    private val mStreamState = MutableStateFlow<StreamState>(StreamState.Idle)
+    override val streamState: StateFlow<StreamState> = mStreamState.asStateFlow()
+    private val mStreamStats = MutableStateFlow(StreamStats())
+    override val streamStats: StateFlow<StreamStats> = mStreamStats.asStateFlow()
+    private val mScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var mStatsJob: Job? = null
+    private var mReconnectionJob: Job? = null
+    private var mConnectionTimeoutJob: Job? = null
+    private var mStreamStartTime: Long = 0L
+    private var mStreamUrl: String? = null
+    private var mReconnectionAttempt: Int = 0
+    private var mAutoReconnect: Boolean = true
+    private var mMaxRetries: Int = 5
+    private var mConnectionTimeoutSeconds: Int = 10
+    private var mShouldReconnect: Boolean = false
 
     override val isFrontCamera: Boolean
-        get() = rtmpCamera?.cameraFacing == CameraHelper.Facing.FRONT
+        get() = mRtmpCamera?.cameraFacing == CameraHelper.Facing.FRONT
 
     override val isTorchEnabled: Boolean
-        get() = rtmpCamera?.isLanternEnabled == true
+        get() = mRtmpCamera?.isLanternEnabled == true
 
     override fun startPreview(surfaceView: SurfaceView, config: StreamConfig) {
-        this.surfaceView = surfaceView
-        this.currentConfig = config
+        mCurrentConfig = config
 
         try {
-            rtmpCamera?.stopPreview()
-            rtmpCamera = RtmpCamera1(surfaceView, this)
+            stopCameraPreview()
+            val camera = RtmpCamera1(surfaceView, this)
+            mRtmpCamera = camera
 
             val videoConfig = config.videoConfig
             val audioConfig = config.audioConfig
-
-            // Create AudioEncoderConfig from StreamConfig
             val audioEncoderConfig = AudioEncoderConfig(
                 sampleRate = audioConfig.sampleRate,
                 channelCount = audioConfig.channelCount,
@@ -84,183 +91,220 @@ class RtmpStreamManager @Inject constructor(
                 codec = audioConfig.codec
             )
 
-            rtmpCamera?.prepareVideo(
+            camera.prepareVideo(
                 videoConfig.width,
                 videoConfig.height,
                 videoConfig.fps,
                 videoConfig.bitrate,
-                CameraHelper.getCameraOrientation(context)
+                CameraHelper.getCameraOrientation(mContext)
             )
 
-            // Detect actual hardware sample rate to prevent buffer mismatches
             val actualSampleRate = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                // API 24+: Use SAMPLE_RATE_UNSPECIFIED to auto-detect hardware rate
                 AudioFormat.SAMPLE_RATE_UNSPECIFIED
             } else {
-                // Older devices: Fallback to configured rate
                 audioEncoderConfig.sampleRate
             }
-
-            rtmpCamera?.prepareAudio(
+            camera.prepareAudio(
                 audioEncoderConfig.bitrate,
                 actualSampleRate,
                 audioEncoderConfig.channelCount == 2
             )
+            camera.setMicrophoneMode(MicrophoneMode.SYNC)
 
-            // Use SYNC mode for better audio/video synchronization in long sessions
-            rtmpCamera?.setMicrophoneMode(MicrophoneMode.SYNC)
-
-            // Initialize AudioCaptureManager for monitoring (RootEncoder handles actual capture)
             val audioCaptureConfig = AudioCaptureConfig(
                 sampleRate = audioEncoderConfig.sampleRate,
                 bitrate = audioEncoderConfig.bitrate,
                 isStereo = audioEncoderConfig.channelCount == 2
             )
-            audioCaptureManager.initialize(audioCaptureConfig)
+            mAudioCaptureManager.initialize(audioCaptureConfig)
 
-            rtmpCamera?.startPreview()
-            _streamState.value = StreamState.Previewing
-
+            camera.startPreview()
+            mStreamState.value = StreamState.Previewing
+            val audioLabel = if (actualSampleRate == AudioFormat.SAMPLE_RATE_UNSPECIFIED) {
+                "auto"
+            } else {
+                "$actualSampleRate"
+            }
             Timber.d(
                 "Preview started: ${videoConfig.width}x${videoConfig.height}@${videoConfig.fps}fps, " +
-                "audio: ${if (actualSampleRate == AudioFormat.SAMPLE_RATE_UNSPECIFIED) "auto-detect" else "$actualSampleRate"}Hz"
+                    "audio: ${audioLabel}Hz"
             )
-        } catch (e: Exception) {
+        } catch (e: SecurityException) {
+            Timber.e(e, "Camera or microphone permission denied")
+            mStreamState.value = StreamState.Error(StreamError.CameraNotAvailable)
+        } catch (e: RuntimeException) {
             Timber.e(e, "Failed to start preview")
-            _streamState.value = StreamState.Error(
-                StreamError.CameraNotAvailable
-            )
+            mStreamState.value = StreamState.Error(StreamError.CameraNotAvailable)
         }
     }
 
     override fun stopPreview() {
-        audioCaptureManager.release()
-        rtmpCamera?.stopPreview()
-        _streamState.value = StreamState.Idle
+        mAudioCaptureManager.release()
+        stopCameraPreview()
+        if (mStreamState.value !is StreamState.Streaming &&
+            mStreamState.value !is StreamState.Reconnecting
+        ) {
+            mStreamState.value = StreamState.Idle
+        }
     }
 
     override fun startStream(url: String) {
-        if (rtmpCamera == null) {
+        val camera = mRtmpCamera
+        if (camera == null) {
             Timber.e("Camera not initialized")
             return
         }
+        if (url.isBlank()) {
+            mStreamState.value = StreamState.Error(StreamError.ConnectionFailed("Empty stream URL"))
+            return
+        }
 
-        streamUrl = url
-        _streamState.value = StreamState.Connecting
+        mStreamUrl = url
+        mShouldReconnect = true
+        mReconnectionAttempt = 0
+        mStreamState.value = StreamState.Connecting
+        startForegroundService()
 
         try {
-            // Reset BufferReleaseManager for new streaming session
-            bufferReleaseManager.reset()
-
-            rtmpCamera?.startStream(url)
-            Timber.d("Starting stream to: $url")
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to start stream")
-            _streamState.value = StreamState.Error(
+            mBufferReleaseManager.reset()
+            camera.startStream(url)
+            startConnectionTimeout()
+            Timber.d("Starting stream to: ${maskUrl(url)}")
+        } catch (e: RuntimeException) {
+            Timber.e(e, "Failed to start stream to: ${maskUrl(url)}")
+            mShouldReconnect = false
+            stopForegroundService()
+            mStreamState.value = StreamState.Error(
                 StreamError.ConnectionFailed(e.message ?: "Unknown error")
             )
         }
     }
 
     override fun stopStream() {
-        reconnectionJob?.cancel()
-        statsJob?.cancel()
-        audioHealthMonitor.stopMonitoring()
-        rtmpCamera?.stopStream()
-        _streamState.value = StreamState.Previewing
-        _streamStats.value = StreamStats()
-        streamUrl = null
-        reconnectionAttempt = 0
+        mReconnectionJob?.cancel()
+        mStatsJob?.cancel()
+        mConnectionTimeoutJob?.cancel()
+        mShouldReconnect = false
+        mAudioHealthMonitor.stopMonitoring()
+        stopCameraStream()
+        mStreamState.value = StreamState.Previewing
+        mStreamStats.value = StreamStats()
+        mStreamUrl = null
+        mReconnectionAttempt = 0
+        stopForegroundService()
     }
 
     override fun switchCamera() {
-        rtmpCamera?.switchCamera()
+        mRtmpCamera?.switchCamera()
     }
 
     override fun enableTorch(enabled: Boolean) {
         try {
             if (enabled) {
-                rtmpCamera?.enableLantern()
+                mRtmpCamera?.enableLantern()
             } else {
-                rtmpCamera?.disableLantern()
+                mRtmpCamera?.disableLantern()
             }
-        } catch (e: Exception) {
+        } catch (e: RuntimeException) {
             Timber.e(e, "Failed to toggle torch")
         }
     }
 
     override fun setMuted(muted: Boolean) {
         if (muted) {
-            rtmpCamera?.disableAudio()
+            mRtmpCamera?.disableAudio()
         } else {
-            rtmpCamera?.enableAudio()
+            mRtmpCamera?.enableAudio()
         }
     }
 
-    override fun release() {
-        reconnectionJob?.cancel()
-        statsJob?.cancel()
-
-        // Release audio managers
-        audioCaptureManager.release()
-        bufferReleaseManager.release()
-        audioHealthMonitor.release()
-
-        rtmpCamera?.stopStream()
-        rtmpCamera?.stopPreview()
-        rtmpCamera = null
-        surfaceView = null
-        streamUrl = null
-        reconnectionAttempt = 0
+    override fun updateNetworkSettings(
+        autoReconnect: Boolean,
+        maxRetries: Int,
+        connectionTimeoutSeconds: Int
+    ) {
+        mAutoReconnect = autoReconnect
+        mMaxRetries = maxRetries
+        mConnectionTimeoutSeconds = connectionTimeoutSeconds.coerceAtLeast(1)
+        if (!autoReconnect && mReconnectionJob?.isActive == true) {
+            cancelReconnection()
+        }
     }
 
     override fun cancelReconnection() {
-        reconnectionJob?.cancel()
-        reconnectionAttempt = 0
-        _streamState.value = StreamState.Previewing
-        Timber.d("Reconnection cancelled by user")
+        mReconnectionJob?.cancel()
+        mConnectionTimeoutJob?.cancel()
+        mShouldReconnect = false
+        mReconnectionAttempt = 0
+        stopCameraStream()
+        mStreamState.value = StreamState.Previewing
+        stopForegroundService()
+        Timber.d("Reconnection cancelled")
     }
 
-    // ConnectChecker callbacks
+    override fun release() {
+        mReconnectionJob?.cancel()
+        mStatsJob?.cancel()
+        mConnectionTimeoutJob?.cancel()
+        mShouldReconnect = false
+
+        mAudioCaptureManager.release()
+        mBufferReleaseManager.release()
+        mAudioHealthMonitor.release()
+
+        stopCameraStream()
+        stopCameraPreview()
+        mRtmpCamera = null
+        mStreamUrl = null
+        mReconnectionAttempt = 0
+        stopForegroundService()
+        mStreamState.value = StreamState.Idle
+    }
+
     override fun onConnectionStarted(url: String) {
-        Timber.d("Connection started: $url")
+        Timber.d("Connection started: ${maskUrl(url)}")
     }
 
     override fun onConnectionSuccess() {
         Timber.d("Connection success")
-        reconnectionJob?.cancel()
-        reconnectionAttempt = 0
-        streamStartTime = System.currentTimeMillis()
-        _streamState.value = StreamState.Streaming(streamStartTime)
-        audioHealthMonitor.startMonitoring()
+        mConnectionTimeoutJob?.cancel()
+        mReconnectionJob?.cancel()
+        mReconnectionAttempt = 0
+        mShouldReconnect = true
+        mStreamStartTime = System.currentTimeMillis()
+        mStreamState.value = StreamState.Streaming(mStreamStartTime)
+        mAudioHealthMonitor.startMonitoring()
         startStatsCollection()
     }
 
     override fun onConnectionFailed(reason: String) {
         Timber.e("Connection failed: $reason")
-        _streamState.value = StreamState.Error(
-            StreamError.ConnectionFailed(reason)
-        )
+        mConnectionTimeoutJob?.cancel()
+        mStreamState.value = StreamState.Error(StreamError.ConnectionFailed(reason))
+        handleDisconnect()
     }
 
     override fun onNewBitrate(bitrate: Long) {
-        _streamStats.update { it.copy(videoBitrate = bitrate) }
+        mStreamStats.update { it.copy(videoBitrate = bitrate) }
     }
 
     override fun onDisconnect() {
         Timber.d("Disconnected")
-        statsJob?.cancel()
-        if (_streamState.value is StreamState.Streaming) {
-            _streamState.value = StreamState.Error(
-                StreamError.ConnectionLost("Connection lost")
-            )
-            startReconnection()
+        mStatsJob?.cancel()
+        mAudioHealthMonitor.stopMonitoring()
+        if (mStreamState.value is StreamState.Streaming) {
+            mStreamState.value = StreamState.Error(StreamError.ConnectionLost("Connection lost"))
         }
+        handleDisconnect()
     }
 
     override fun onAuthError() {
         Timber.e("Auth error")
-        _streamState.value = StreamState.Error(
+        mShouldReconnect = false
+        mReconnectionJob?.cancel()
+        mConnectionTimeoutJob?.cancel()
+        stopForegroundService()
+        mStreamState.value = StreamState.Error(
             StreamError.ConnectionFailed("Authentication failed")
         )
     }
@@ -269,75 +313,128 @@ class RtmpStreamManager @Inject constructor(
         Timber.d("Auth success")
     }
 
+    private fun handleDisconnect() {
+        if (mShouldReconnect && mAutoReconnect && mReconnectionJob?.isActive != true) {
+            startReconnection()
+        } else if (mReconnectionJob?.isActive != true) {
+            mShouldReconnect = false
+            stopForegroundService()
+        }
+    }
+
+    private fun startConnectionTimeout() {
+        mConnectionTimeoutJob?.cancel()
+        val timeoutSeconds = mConnectionTimeoutSeconds.coerceAtLeast(1)
+        mConnectionTimeoutJob = mScope.launch {
+            delay(timeoutSeconds * 1000L)
+            if (mStreamState.value is StreamState.Connecting) {
+                Timber.w("Connection timed out after ${timeoutSeconds}s")
+                mShouldReconnect = false
+                mReconnectionJob?.cancel()
+                stopCameraStream()
+                mStreamState.value = StreamState.Error(
+                    StreamError.ConnectionTimeout(timeoutSeconds * 1000L)
+                )
+                stopForegroundService()
+            }
+        }
+    }
+
     private fun startStatsCollection() {
-        statsJob?.cancel()
-        statsJob = scope.launch {
+        mStatsJob?.cancel()
+        val targetBitrate = mCurrentConfig.videoConfig.bitrate.toLong()
+        val targetFps = mCurrentConfig.videoConfig.fps.toFloat()
+        val audioBitrate = mCurrentConfig.audioConfig.bitrate.toLong()
+        mStatsJob = mScope.launch {
             while (isActive) {
-                val duration = System.currentTimeMillis() - streamStartTime
-                _streamStats.update {
+                val duration = System.currentTimeMillis() - mStreamStartTime
+                mStreamStats.update {
                     it.copy(
                         duration = duration,
-                        fps = 30f, // Default FPS
-                        droppedFrames = 0
+                        fps = targetFps,
+                        videoBitrate = if (it.videoBitrate > 0) it.videoBitrate else targetBitrate,
+                        audioBitrate = audioBitrate
                     )
                 }
-                delay(1000)
+                delay(STATS_INTERVAL_MS)
             }
         }
     }
 
     private fun startReconnection() {
-        val url = streamUrl
-        if (url == null) {
-            Timber.e("Cannot reconnect: stream URL is null")
-            return
-        }
+        val url = mStreamUrl ?: return
+        if (mReconnectionJob?.isActive == true) return
 
-        reconnectionJob?.cancel()
-        reconnectionJob = scope.launch {
-            while (isActive && reconnectionAttempt < currentConfig.reconnectionConfig.maxRetries) {
-                reconnectionAttempt++
-                val delaySeconds = calculateBackoffDelay(reconnectionAttempt)
-
-                Timber.d("Reconnection attempt $reconnectionAttempt/${currentConfig.reconnectionConfig.maxRetries} in ${delaySeconds}s")
-                _streamState.value = StreamState.Reconnecting(reconnectionAttempt, currentConfig.reconnectionConfig.maxRetries)
+        mReconnectionJob = mScope.launch {
+            while (isActive && mShouldReconnect && mAutoReconnect) {
+                val maxAttempts = mMaxRetries
+                if (maxAttempts >= 0 && mReconnectionAttempt >= maxAttempts) {
+                    mShouldReconnect = false
+                    mStreamState.value = StreamState.Error(
+                        StreamError.ConnectionFailed("Max reconnection attempts reached")
+                    )
+                    stopForegroundService()
+                    break
+                }
+                mReconnectionAttempt++
+                val delaySeconds = calculateBackoffDelay(mReconnectionAttempt)
+                mStreamState.value = StreamState.Reconnecting(mReconnectionAttempt, maxAttempts)
+                Timber.d("Reconnection attempt $mReconnectionAttempt in ${delaySeconds}s")
 
                 delay(delaySeconds * 1000L)
+                if (!isActive || !mShouldReconnect) break
 
-                if (!isActive) break
-
-                Timber.d("Attempting to reconnect to: $url")
-                _streamState.value = StreamState.Connecting
-
+                mStreamState.value = StreamState.Connecting
                 try {
-                    rtmpCamera?.stopStream()
-                    delay(500) // Brief pause before reconnecting
-                    rtmpCamera?.startStream(url)
-                } catch (e: Exception) {
+                    stopCameraStream()
+                    delay(RECONNECT_PAUSE_MS)
+                    mRtmpCamera?.startStream(url)
+                    startConnectionTimeout()
+                } catch (e: RuntimeException) {
                     Timber.e(e, "Reconnection attempt failed")
-                    if (reconnectionAttempt >= currentConfig.reconnectionConfig.maxRetries) {
-                        _streamState.value = StreamState.Error(
-                            StreamError.ConnectionFailed("Max reconnection attempts reached")
-                        )
-                    }
                 }
             }
         }
     }
 
     private fun calculateBackoffDelay(attempt: Int): Int {
-        // Exponential backoff: 2s, 4s, 8s, 16s, 30s (max)
-        val delay = minOf(BASE_RECONNECTION_DELAY * (1 shl (attempt - 1)), MAX_RECONNECTION_DELAY)
-        return delay
+        val base = (mCurrentConfig.reconnectionConfig.initialDelayMs / 1000)
+            .coerceIn(1, BASE_RECONNECTION_DELAY * 4)
+        val shift = (attempt - 1).coerceIn(0, 10)
+        return minOf(base * (1 shl shift), MAX_RECONNECTION_DELAY)
     }
 
-    companion object {
-        private const val BASE_RECONNECTION_DELAY = 2 // seconds
-        private const val MAX_RECONNECTION_DELAY = 30 // seconds
-        private const val MAX_RECONNECTION_ATTEMPTS = 10
+    private fun startForegroundService() {
+        val intent = Intent(mContext, StreamingService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            mContext.startForegroundService(intent)
+        } else {
+            mContext.startService(intent)
+        }
     }
-<<<<<<< HEAD
+
+    private fun stopForegroundService() {
+        mContext.stopService(Intent(mContext, StreamingService::class.java))
+    }
+
+    private fun stopCameraPreview() {
+        try {
+            mRtmpCamera?.stopPreview()
+        } catch (e: RuntimeException) {
+            Timber.w(e, "Failed to stop camera preview")
+        }
+    }
+
+    private fun stopCameraStream() {
+        try {
+            mRtmpCamera?.stopStream()
+        } catch (e: RuntimeException) {
+            Timber.w(e, "Failed to stop RTMP stream")
+        }
+    }
+
+    private fun maskUrl(url: String): String {
+        val index = url.lastIndexOf('/')
+        return if (index > 0) url.substring(0, index + 1) + "***" else "***"
+    }
 }
-=======
-}
->>>>>>> c4059d0c7434ae92f1973b9b2be54d064fd3f4f0

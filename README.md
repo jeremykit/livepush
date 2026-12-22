@@ -4,12 +4,12 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![API](https://img.shields.io/badge/API-24%2B-brightgreen.svg)](https://android-arsenal.com/api?level=24)
 
-轻量级 Android 直播推流工具，支持 RTMP 和 WebRTC 双协议推流。无需账号登录，开箱即用。
+轻量级 Android 直播推流工具，支持 RTMP 推流。无需账号登录，开箱即用。
 
 ## 功能特性
 
-- **双协议支持**: RTMP / WebRTC 推流
-- **多种输入方式**: 手动输入、粘贴、二维码扫描推流地址
+- **RTMP 推流**: 支持 rtmp:// 与 rtmps://，含断线自动重连与连接超时控制
+- **多种输入方式**: 手动输入、粘贴、相机扫码、相册选图识别二维码
 - **摄像头切换**: 支持前后摄像头实时切换
 - **参数可调**: 分辨率、帧率、码率自由配置
 - **无需账号**: 本地存储配置，保护隐私
@@ -69,6 +69,11 @@ cd livepush
 | 视频码率 | 2 Mbps | 500 Kbps ~ 8 Mbps |
 | 音频采样率 | 44100 Hz | 22050 ~ 48000 Hz |
 | 音频码率 | 128 Kbps | 64 ~ 320 Kbps |
+
+## 实现状态
+
+- 已实现：RTMP 推流、相机/麦克风采集、前后摄像头切换、闪光灯、静音、扫码与相册识别、历史记录、设置持久化、断线重连与超时、前台服务通知、推流统计
+- 规划中（PRD 中定义，尚未实现）：WebRTC 推流、美颜滤镜、水印叠加
 
 ## 开发
 

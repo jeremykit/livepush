@@ -17,8 +17,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.livepush.scanner.BarcodeAnalyzer
 import timber.log.Timber
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
 
 @Composable
@@ -30,6 +32,7 @@ fun QrScannerPreview(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
+    val analyzer = remember(onBarcodeDetected) { BarcodeAnalyzer(onBarcodeDetected) }
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -45,7 +48,16 @@ fun QrScannerPreview(
         val cameraProvider = suspendCoroutine { continuation ->
             ProcessCameraProvider.getInstance(context).also { future ->
                 future.addListener(
-                    { continuation.resume(future.get()) },
+                    {
+                        try {
+                            continuation.resume(future.get())
+                        } catch (e: ExecutionException) {
+                            continuation.resumeWithException(e)
+                        } catch (e: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            continuation.resumeWithException(e)
+                        }
+                    },
                     ContextCompat.getMainExecutor(context)
                 )
             }
@@ -56,16 +68,12 @@ fun QrScannerPreview(
 
             val preview = Preview.Builder()
                 .build()
-                .also {
-                    it.surfaceProvider = previewView.surfaceProvider
-                }
+                .also { it.surfaceProvider = previewView.surfaceProvider }
 
             val imageAnalysis = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
-                .also {
-                    it.setAnalyzer(executor, BarcodeAnalyzer(onBarcodeDetected))
-                }
+                .also { it.setAnalyzer(executor, analyzer) }
 
             val camera = cameraProvider.bindToLifecycle(
                 lifecycleOwner,
@@ -73,16 +81,20 @@ fun QrScannerPreview(
                 preview,
                 imageAnalysis
             )
-
             camera.cameraControl.enableTorch(isFlashOn)
-
-        } catch (e: Exception) {
+        } catch (e: SecurityException) {
+            Timber.e(e, "QR Scanner permission denied")
+        } catch (e: RuntimeException) {
             Timber.e(e, "QR Scanner binding failed")
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            Timber.e(e, "QR Scanner binding interrupted")
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(analyzer, executor) {
         onDispose {
+            analyzer.close()
             executor.shutdown()
         }
     }

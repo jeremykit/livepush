@@ -289,7 +289,11 @@ fun SettingsScreen(
             item {
                 SettingsItem(
                     title = stringResource(R.string.max_reconnect_attempts),
-                    value = "${uiState.maxReconnectAttempts}",
+                    value = if (uiState.maxReconnectAttempts < 0) {
+                        stringResource(R.string.unlimited)
+                    } else {
+                        stringResource(R.string.reconnect_attempts_format, uiState.maxReconnectAttempts)
+                    },
                     onClick = { showReconnectAttemptsDialog = true }
                 )
             }
@@ -429,9 +433,6 @@ private fun SettingsSwitchItem(
         },
         modifier = modifier
     )
-<<<<<<< HEAD
-}
-=======
 }
 
 @Composable
@@ -1140,4 +1141,3 @@ private fun LicensesDialog(
         }
     )
 }
->>>>>>> c4059d0c7434ae92f1973b9b2be54d064fd3f4f0

@@ -22,7 +22,7 @@ import javax.inject.Singleton
 
 @Singleton
 class SettingsRepositoryImpl @Inject constructor(
-    private val dataStore: DataStore<Preferences>
+    private val mDataStore: DataStore<Preferences>
 ) : SettingsRepository {
 
     companion object {
@@ -46,12 +46,15 @@ class SettingsRepositoryImpl @Inject constructor(
         // Reconnection Settings
         val RECONNECTION_MAX_RETRIES = intPreferencesKey("reconnection_max_retries")
         val RECONNECTION_INITIAL_DELAY_MS = intPreferencesKey("reconnection_initial_delay_ms")
-<<<<<<< HEAD
-=======
+
         // Network Settings
         val MAX_RECONNECT_ATTEMPTS = intPreferencesKey("max_reconnect_attempts")
         val CONNECTION_TIMEOUT = intPreferencesKey("connection_timeout")
->>>>>>> c4059d0c7434ae92f1973b9b2be54d064fd3f4f0
+
+        // Advanced Settings
+        val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect")
+        val HARDWARE_ENCODER = booleanPreferencesKey("hardware_encoder")
+        val NOISE_REDUCTION = booleanPreferencesKey("noise_reduction")
 
         // Last URL
         val LAST_STREAM_URL = stringPreferencesKey("last_stream_url")
@@ -61,23 +64,23 @@ class SettingsRepositoryImpl @Inject constructor(
     }
 
     override fun getStreamConfig(): Flow<StreamConfig> {
-        return dataStore.data.map { prefs ->
+        return mDataStore.data.map { prefs ->
             StreamConfig(
                 videoConfig = VideoConfig(
                     width = prefs[VIDEO_WIDTH] ?: 1280,
                     height = prefs[VIDEO_HEIGHT] ?: 720,
                     fps = prefs[VIDEO_FPS] ?: 30,
                     bitrate = prefs[VIDEO_BITRATE] ?: 2_000_000,
-                    codec = prefs[VIDEO_CODEC]?.let { VideoCodec.valueOf(it) } ?: VideoCodec.H264,
+                    codec = parseEnum(prefs[VIDEO_CODEC], VideoCodec::class.java, VideoCodec.H264),
                     keyFrameInterval = prefs[KEYFRAME_INTERVAL] ?: 2
                 ),
                 audioConfig = AudioConfig(
                     sampleRate = prefs[AUDIO_SAMPLE_RATE] ?: 44100,
                     channelCount = prefs[AUDIO_CHANNEL_COUNT] ?: 2,
                     bitrate = prefs[AUDIO_BITRATE] ?: 128_000,
-                    codec = prefs[AUDIO_CODEC]?.let { AudioCodec.valueOf(it) } ?: AudioCodec.AAC
+                    codec = parseEnum(prefs[AUDIO_CODEC], AudioCodec::class.java, AudioCodec.AAC)
                 ),
-                protocol = prefs[STREAM_PROTOCOL]?.let { StreamProtocol.valueOf(it) } ?: StreamProtocol.RTMP,
+                protocol = parseEnum(prefs[STREAM_PROTOCOL], StreamProtocol::class.java, StreamProtocol.RTMP),
                 reconnectionConfig = ReconnectionConfig(
                     maxRetries = prefs[RECONNECTION_MAX_RETRIES] ?: 5,
                     initialDelayMs = prefs[RECONNECTION_INITIAL_DELAY_MS] ?: 2000
@@ -87,57 +90,47 @@ class SettingsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updateStreamConfig(config: StreamConfig) {
-        dataStore.edit { prefs ->
-            // Video
+        mDataStore.edit { prefs ->
             prefs[VIDEO_WIDTH] = config.videoConfig.width
             prefs[VIDEO_HEIGHT] = config.videoConfig.height
             prefs[VIDEO_FPS] = config.videoConfig.fps
             prefs[VIDEO_BITRATE] = config.videoConfig.bitrate
             prefs[VIDEO_CODEC] = config.videoConfig.codec.name
             prefs[KEYFRAME_INTERVAL] = config.videoConfig.keyFrameInterval
-
-            // Audio
             prefs[AUDIO_SAMPLE_RATE] = config.audioConfig.sampleRate
             prefs[AUDIO_CHANNEL_COUNT] = config.audioConfig.channelCount
             prefs[AUDIO_BITRATE] = config.audioConfig.bitrate
             prefs[AUDIO_CODEC] = config.audioConfig.codec.name
-
-            // Protocol
             prefs[STREAM_PROTOCOL] = config.protocol.name
-
-            // Reconnection
             prefs[RECONNECTION_MAX_RETRIES] = config.reconnectionConfig.maxRetries
             prefs[RECONNECTION_INITIAL_DELAY_MS] = config.reconnectionConfig.initialDelayMs
         }
     }
 
     override suspend fun getLastStreamUrl(): String? {
-        return dataStore.data.first()[LAST_STREAM_URL]
+        return mDataStore.data.first()[LAST_STREAM_URL]
     }
 
     override suspend fun setLastStreamUrl(url: String) {
-        dataStore.edit { prefs ->
+        mDataStore.edit { prefs ->
             prefs[LAST_STREAM_URL] = url
         }
     }
 
-<<<<<<< HEAD
-=======
     override fun getStreamConfirmationEnabled(): Flow<Boolean> {
-        return dataStore.data.map { prefs ->
+        return mDataStore.data.map { prefs ->
             prefs[STREAM_CONFIRMATION_ENABLED] ?: true
         }
     }
 
     override suspend fun setStreamConfirmationEnabled(enabled: Boolean) {
-        dataStore.edit { prefs ->
+        mDataStore.edit { prefs ->
             prefs[STREAM_CONFIRMATION_ENABLED] = enabled
         }
     }
-    
->>>>>>> c4059d0c7434ae92f1973b9b2be54d064fd3f4f0
+
     override fun getReconnectionConfig(): Flow<ReconnectionConfig> {
-        return dataStore.data.map { prefs ->
+        return mDataStore.data.map { prefs ->
             ReconnectionConfig(
                 maxRetries = prefs[RECONNECTION_MAX_RETRIES] ?: 5,
                 initialDelayMs = prefs[RECONNECTION_INITIAL_DELAY_MS] ?: 2000
@@ -146,48 +139,76 @@ class SettingsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updateReconnectionConfig(config: ReconnectionConfig) {
-        dataStore.edit { prefs ->
+        mDataStore.edit { prefs ->
             prefs[RECONNECTION_MAX_RETRIES] = config.maxRetries
             prefs[RECONNECTION_INITIAL_DELAY_MS] = config.initialDelayMs
-<<<<<<< HEAD
         }
     }
 
-    override fun getStreamConfirmationEnabled(): Flow<Boolean> {
-        return dataStore.data.map { prefs ->
-            prefs[STREAM_CONFIRMATION_ENABLED] ?: true
-        }
-    }
-
-    override suspend fun setStreamConfirmationEnabled(enabled: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[STREAM_CONFIRMATION_ENABLED] = enabled
-        }
-    }
-}
-=======
-          }
-     }
-    
     override suspend fun getMaxReconnectAttempts(): Int {
-        return dataStore.data.first()[MAX_RECONNECT_ATTEMPTS] ?: 5
+        return mDataStore.data.first()[MAX_RECONNECT_ATTEMPTS] ?: 5
     }
 
     override suspend fun setMaxReconnectAttempts(attempts: Int) {
-        dataStore.edit { prefs ->
+        mDataStore.edit { prefs ->
             prefs[MAX_RECONNECT_ATTEMPTS] = attempts
         }
     }
 
     override suspend fun getConnectionTimeout(): Int {
-        return dataStore.data.first()[CONNECTION_TIMEOUT] ?: 10
+        return mDataStore.data.first()[CONNECTION_TIMEOUT] ?: 10
     }
 
     override suspend fun setConnectionTimeout(timeout: Int) {
-        dataStore.edit { prefs ->
+        mDataStore.edit { prefs ->
             prefs[CONNECTION_TIMEOUT] = timeout
         }
     }
-   
+
+    override fun observeMaxReconnectAttempts(): Flow<Int> {
+        return mDataStore.data.map { prefs -> prefs[MAX_RECONNECT_ATTEMPTS] ?: 5 }
+    }
+
+    override fun observeConnectionTimeout(): Flow<Int> {
+        return mDataStore.data.map { prefs -> prefs[CONNECTION_TIMEOUT] ?: 10 }
+    }
+
+    override fun getAutoReconnect(): Flow<Boolean> {
+        return mDataStore.data.map { prefs -> prefs[AUTO_RECONNECT] ?: true }
+    }
+
+    override suspend fun setAutoReconnect(enabled: Boolean) {
+        mDataStore.edit { prefs ->
+            prefs[AUTO_RECONNECT] = enabled
+        }
+    }
+
+    override fun getHardwareEncoder(): Flow<Boolean> {
+        return mDataStore.data.map { prefs -> prefs[HARDWARE_ENCODER] ?: true }
+    }
+
+    override suspend fun setHardwareEncoder(enabled: Boolean) {
+        mDataStore.edit { prefs ->
+            prefs[HARDWARE_ENCODER] = enabled
+        }
+    }
+
+    override fun getNoiseReduction(): Flow<Boolean> {
+        return mDataStore.data.map { prefs -> prefs[NOISE_REDUCTION] ?: true }
+    }
+
+    override suspend fun setNoiseReduction(enabled: Boolean) {
+        mDataStore.edit { prefs ->
+            prefs[NOISE_REDUCTION] = enabled
+        }
+    }
+
+    private fun <T : Enum<T>> parseEnum(value: String?, clazz: Class<T>, default: T): T {
+        if (value.isNullOrBlank()) return default
+        return try {
+            Enum.valueOf(clazz, value)
+        } catch (e: IllegalArgumentException) {
+            default
+        }
+    }
 }
->>>>>>> c4059d0c7434ae92f1973b9b2be54d064fd3f4f0

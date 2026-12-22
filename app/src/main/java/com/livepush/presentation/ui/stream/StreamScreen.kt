@@ -6,16 +6,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
@@ -53,7 +49,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.livepush.R
 import com.livepush.domain.model.StreamState
-import com.livepush.presentation.ui.components.CameraPermissions
+import com.livepush.presentation.ui.components.CAMERA_PERMISSIONS
 import com.livepush.presentation.ui.components.RequirePermissions
 import com.livepush.presentation.ui.components.StreamCameraPreview
 import com.livepush.presentation.ui.theme.LiveRed
@@ -202,7 +198,7 @@ fun StreamScreen(
         modifier = modifier
     ) { paddingValues ->
         RequirePermissions(
-            permissions = CameraPermissions,
+            permissions = CAMERA_PERMISSIONS,
             rationaleTitle = stringResource(R.string.permission_stream_title),
             rationaleMessage = stringResource(R.string.permission_stream_message)
         ) {
@@ -244,7 +240,7 @@ fun StreamScreen(
                             )
                             StatItem(
                                 label = stringResource(R.string.latency),
-                                value = "${streamStats.rtt}ms"
+                                value = if (streamStats.rtt > 0) "${streamStats.rtt}ms" else "--"
                             )
                         }
                     }
@@ -275,17 +271,11 @@ fun StreamScreen(
                             isActive = uiState.isFlashOn,
                             onClick = { viewModel.toggleFlash() }
                         )
-ControlButton(
+                        ControlButton(
                             icon = if (uiState.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
                             label = stringResource(R.string.mute),
                             isActive = uiState.isMuted,
                             onClick = { viewModel.toggleMute() }
-                        )
-                        ControlButton(
-                            icon = Icons.Default.AutoAwesome,
-                            label = stringResource(R.string.beauty),
-                            isActive = uiState.showBeautyPanel,
-                            onClick = { viewModel.toggleBeautyPanel() }
                         )
                         FilledIconButton(
                             onClick = {
@@ -315,7 +305,8 @@ ControlButton(
                 }
 
                 // 重连状态显示
-                if (streamState is StreamState.Reconnecting) {
+                val reconnectState = streamState as? StreamState.Reconnecting
+                if (reconnectState != null) {
                     Surface(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -340,11 +331,18 @@ ControlButton(
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                                 Text(
-                                    text = stringResource(
-                                        R.string.reconnect_attempt,
-                                        (streamState as StreamState.Reconnecting).attempt,
-                                        streamState.maxAttempts
-                                    ),
+                                    text = if (reconnectState.maxAttempts < 0) {
+                                        stringResource(
+                                            R.string.reconnect_attempt_unlimited,
+                                            reconnectState.attempt
+                                        )
+                                    } else {
+                                        stringResource(
+                                            R.string.reconnect_attempt,
+                                            reconnectState.attempt,
+                                            reconnectState.maxAttempts
+                                        )
+                                    },
                                     color = Color.White.copy(alpha = 0.9f),
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -362,7 +360,8 @@ ControlButton(
                 }
 
                 // 错误状态显示
-                if (streamState is StreamState.Error) {
+                val errorState = streamState as? StreamState.Error
+                if (errorState != null) {
                     Surface(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -372,7 +371,7 @@ ControlButton(
                         shape = MaterialTheme.shapes.medium
                     ) {
                         Text(
-                            text = (streamState as StreamState.Error).error.message ?: stringResource(R.string.stream_error),
+                            text = errorState.error.message ?: stringResource(R.string.stream_error),
                             modifier = Modifier.padding(12.dp),
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
@@ -430,7 +429,11 @@ private fun ControlButton(
             onClick = onClick,
             modifier = Modifier.size(48.dp),
             colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                containerColor = if (isActive) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                }
             )
         ) {
             Icon(

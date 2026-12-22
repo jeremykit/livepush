@@ -6,7 +6,6 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -75,14 +74,10 @@ fun CameraPreview(
             camera.cameraControl.enableTorch(isFlashOn)
 
             onCameraReady(cameraProvider)
-        } catch (e: Exception) {
+        } catch (e: SecurityException) {
+            Timber.e(e, "Camera permission denied")
+        } catch (e: RuntimeException) {
             Timber.e(e, "Camera binding failed")
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            // 清理资源
         }
     }
 

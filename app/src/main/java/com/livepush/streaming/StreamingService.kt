@@ -16,8 +16,9 @@ import com.livepush.domain.usecase.StreamManager
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -31,15 +32,15 @@ class StreamingService : Service() {
     }
 
     @Inject
-    lateinit var streamManager: StreamManager
+    lateinit var mStreamManager: StreamManager
 
-    private val serviceScope = CoroutineScope(Dispatchers.Main + Job())
-    private var notificationManager: NotificationManager? = null
+    private val mServiceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var mNotificationManager: NotificationManager? = null
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        notificationManager = getSystemService(NotificationManager::class.java)
+        mNotificationManager = getSystemService(NotificationManager::class.java)
         observeStreamState()
     }
 
@@ -52,39 +53,49 @@ class StreamingService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        serviceScope.cancel()
+        mServiceScope.cancel()
     }
 
     private fun observeStreamState() {
-        serviceScope.launch {
-            streamManager.streamState.collectLatest { state ->
-                updateNotification(state)
+        mServiceScope.launch {
+            combine(mStreamManager.streamState, mStreamManager.streamStats) { state, stats ->
+                state to stats
+            }.collectLatest { (state, stats) ->
+                when (state) {
+                    is StreamState.Idle, is StreamState.Previewing -> {
+                        stopSelf()
+                    }
+                    is StreamState.Reconnecting -> {
+                        val attempt = if (state.maxAttempts < 0) {
+                            getString(R.string.reconnect_attempt_unlimited, state.attempt)
+                        } else {
+                            getString(R.string.reconnect_attempt, state.attempt, state.maxAttempts)
+                        }
+                        mNotificationManager?.notify(
+                            NOTIFICATION_ID,
+                            createNotification(getString(R.string.reconnecting) + " " + attempt)
+                        )
+                    }
+                    is StreamState.Streaming -> {
+                        val text = getString(
+                            R.string.notification_streaming_format,
+                            formatDuration(stats.duration)
+                        )
+                        mNotificationManager?.notify(NOTIFICATION_ID, createNotification(text))
+                    }
+                    else -> {
+                        mNotificationManager?.notify(NOTIFICATION_ID, createNotification())
+                    }
+                }
             }
         }
     }
 
-    private fun updateNotification(state: StreamState) {
-        val notification = when (state) {
-            is StreamState.Reconnecting -> {
-                createNotification(
-                    contentText = getString(
-                        R.string.reconnecting
-                    ) + " " + getString(
-                        R.string.reconnect_attempt,
-                        state.attempt,
-                        state.maxAttempts
-                    )
-                )
-            }
-            is StreamState.Streaming -> {
-                createNotification()
-            }
-            else -> {
-                // For other states, keep the default notification
-                createNotification()
-            }
-        }
-        notificationManager?.notify(NOTIFICATION_ID, notification)
+    private fun formatDuration(millis: Long): String {
+        val seconds = (millis / 1000) % 60
+        val minutes = (millis / (1000 * 60)) % 60
+        val hours = millis / (1000 * 60 * 60)
+        return String.format("%02d:%02d:%02d", hours, minutes, seconds)
     }
 
     private fun createNotificationChannel() {
@@ -96,8 +107,7 @@ class StreamingService : Service() {
             ).apply {
                 description = getString(R.string.notification_channel_description)
             }
-            val notificationManager = getSystemService(NotificationManager::class.java)
-            notificationManager.createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 
@@ -108,7 +118,7 @@ class StreamingService : Service() {
             this,
             0,
             Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)

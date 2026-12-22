@@ -1,12 +1,15 @@
 package com.livepush.presentation.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.livepush.R
 import com.livepush.domain.model.StreamHistory
 import com.livepush.domain.model.StreamProtocol
 import com.livepush.domain.repository.SettingsRepository
 import com.livepush.domain.repository.StreamHistoryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,14 +28,15 @@ data class HomeUiState(
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
-    private val historyRepository: StreamHistoryRepository,
-    private val settingsRepository: SettingsRepository
+    private val mHistoryRepository: StreamHistoryRepository,
+    private val mSettingsRepository: SettingsRepository,
+    @ApplicationContext private val mContext: Context
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(HomeUiState())
-    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+    private val mUiState = MutableStateFlow(HomeUiState())
+    val uiState: StateFlow<HomeUiState> = mUiState.asStateFlow()
 
-    val recentHistory: StateFlow<List<StreamHistory>> = historyRepository
+    val recentHistory: StateFlow<List<StreamHistory>> = mHistoryRepository
         .getRecentHistory(10)
         .stateIn(
             scope = viewModelScope,
@@ -46,7 +50,7 @@ class HomeViewModel @Inject constructor(
 
     private fun loadLastUrl() {
         viewModelScope.launch {
-            val lastUrl = settingsRepository.getLastStreamUrl()
+            val lastUrl = mSettingsRepository.getLastStreamUrl()
             if (!lastUrl.isNullOrBlank()) {
                 updateStreamUrl(lastUrl)
             }
@@ -54,7 +58,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun updateStreamUrl(url: String) {
-        _uiState.update { state ->
+        mUiState.update { state ->
             state.copy(
                 streamUrl = url,
                 isUrlValid = validateUrl(url),
@@ -64,7 +68,8 @@ class HomeViewModel @Inject constructor(
     }
 
     fun updateProtocol(protocol: StreamProtocol) {
-        _uiState.update { state ->
+        if (protocol != StreamProtocol.RTMP) return
+        mUiState.update { state ->
             state.copy(
                 selectedProtocol = protocol,
                 isUrlValid = validateUrl(state.streamUrl)
@@ -73,7 +78,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun onHistorySelected(history: StreamHistory) {
-        _uiState.update { state ->
+        mUiState.update { state ->
             state.copy(
                 streamUrl = history.url,
                 selectedProtocol = history.protocol,
@@ -84,54 +89,57 @@ class HomeViewModel @Inject constructor(
     }
 
     fun onScanResult(result: String) {
-        val detectedProtocol = detectProtocol(result)
-        _uiState.update { state ->
-            state.copy(
+        val isValid = validateUrl(result)
+        val error = if (!isValid && isUnsupportedUrl(result)) {
+            mContext.getString(R.string.unsupported_protocol_url)
+        } else {
+            null
+        }
+        mUiState.update {
+            it.copy(
                 streamUrl = result,
-                selectedProtocol = detectedProtocol,
-                isUrlValid = validateUrl(result),
-                errorMessage = null
+                isUrlValid = isValid,
+                errorMessage = error
             )
         }
     }
 
     fun deleteHistory(id: Long) {
         viewModelScope.launch {
-            historyRepository.deleteHistory(id)
+            mHistoryRepository.deleteHistory(id)
         }
     }
 
-    suspend fun saveAndNavigate(): Boolean {
-        val state = _uiState.value
+    fun submitStream(onSuccess: (String) -> Unit) {
+        viewModelScope.launch {
+            if (saveAndNavigate()) {
+                onSuccess(mUiState.value.streamUrl)
+            }
+        }
+    }
+
+    private suspend fun saveAndNavigate(): Boolean {
+        val state = mUiState.value
         if (!state.isUrlValid) {
-            _uiState.update { it.copy(errorMessage = "请输入有效的推流地址") }
+            mUiState.update {
+                it.copy(errorMessage = mContext.getString(R.string.invalid_stream_url_input))
+            }
             return false
         }
 
-        settingsRepository.setLastStreamUrl(state.streamUrl)
-        historyRepository.addOrUpdateHistory(state.streamUrl, state.selectedProtocol)
+        mSettingsRepository.setLastStreamUrl(state.streamUrl)
+        mHistoryRepository.addOrUpdateHistory(state.streamUrl, state.selectedProtocol)
         return true
     }
 
     private fun validateUrl(url: String): Boolean {
-        if (url.isBlank()) return false
-
-        val protocol = _uiState.value.selectedProtocol
-        return when (protocol) {
-            StreamProtocol.RTMP -> {
-                url.startsWith("rtmp://") || url.startsWith("rtmps://")
-            }
-            StreamProtocol.WEBRTC -> {
-                url.startsWith("ws://") || url.startsWith("wss://") || url.startsWith("http")
-            }
-        }
+        return url.startsWith("rtmp://") || url.startsWith("rtmps://")
     }
 
-    private fun detectProtocol(url: String): StreamProtocol {
-        return when {
-            url.startsWith("rtmp://") || url.startsWith("rtmps://") -> StreamProtocol.RTMP
-            url.startsWith("ws://") || url.startsWith("wss://") -> StreamProtocol.WEBRTC
-            else -> _uiState.value.selectedProtocol
-        }
+    private fun isUnsupportedUrl(url: String): Boolean {
+        return url.startsWith("ws://") ||
+                url.startsWith("wss://") ||
+                url.startsWith("http://") ||
+                url.startsWith("https://")
     }
 }
