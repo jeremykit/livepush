@@ -3,6 +3,7 @@ package com.livepush.streaming
 import android.content.Context
 import android.content.Intent
 import android.media.AudioFormat
+import android.media.AudioRecord
 import android.os.Build
 import android.view.SurfaceView
 import com.livepush.domain.model.StreamConfig
@@ -48,6 +49,8 @@ class RtmpStreamManager @Inject constructor(
         private const val MAX_RECONNECTION_DELAY = 30
         private const val RECONNECT_PAUSE_MS = 500L
         private const val STATS_INTERVAL_MS = 1000L
+        private const val FALLBACK_SAMPLE_RATE = 32000
+        private val SAMPLE_RATE_CANDIDATES = listOf(44100, 48000, 32000, 22050, 16000, 8000)
     }
 
     private var mRtmpCamera: RtmpCamera1? = null
@@ -67,6 +70,7 @@ class RtmpStreamManager @Inject constructor(
     private var mMaxRetries: Int = 5
     private var mConnectionTimeoutSeconds: Int = 10
     private var mShouldReconnect: Boolean = false
+    private var mIsPrepared: Boolean = false
 
     override val isFrontCamera: Boolean
         get() = mRtmpCamera?.cameraFacing == CameraHelper.Facing.FRONT
@@ -76,11 +80,13 @@ class RtmpStreamManager @Inject constructor(
 
     override fun startPreview(surfaceView: SurfaceView, config: StreamConfig) {
         mCurrentConfig = config
+        mIsPrepared = false
 
         try {
             stopCameraPreview()
             val camera = RtmpCamera1(surfaceView, this)
             mRtmpCamera = camera
+            camera.setMicrophoneMode(MicrophoneMode.SYNC)
 
             val videoConfig = config.videoConfig
             val audioConfig = config.audioConfig
@@ -90,44 +96,42 @@ class RtmpStreamManager @Inject constructor(
                 bitrate = audioConfig.bitrate,
                 codec = audioConfig.codec
             )
-
-            camera.prepareVideo(
+            val isStereo = audioEncoderConfig.channelCount == 2
+            val videoReady = camera.prepareVideo(
                 videoConfig.width,
                 videoConfig.height,
                 videoConfig.fps,
                 videoConfig.bitrate,
+                videoConfig.keyFrameInterval,
                 CameraHelper.getCameraOrientation(mContext)
             )
-
-            val actualSampleRate = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                AudioFormat.SAMPLE_RATE_UNSPECIFIED
-            } else {
-                audioEncoderConfig.sampleRate
-            }
-            camera.prepareAudio(
+            val sampleRate = resolveAudioSampleRate(audioEncoderConfig.sampleRate, isStereo)
+            val audioReady = camera.prepareAudio(
                 audioEncoderConfig.bitrate,
-                actualSampleRate,
-                audioEncoderConfig.channelCount == 2
+                sampleRate,
+                isStereo
             )
-            camera.setMicrophoneMode(MicrophoneMode.SYNC)
+            if (!videoReady || !audioReady) {
+                Timber.e("Encoder prepare failed: video=$videoReady, audio=$audioReady, rate=$sampleRate")
+                mStreamState.value = StreamState.Error(
+                    StreamError.EncoderConfigFailed("video=$videoReady, audio=$audioReady")
+                )
+                return
+            }
+            mIsPrepared = true
 
             val audioCaptureConfig = AudioCaptureConfig(
-                sampleRate = audioEncoderConfig.sampleRate,
+                sampleRate = sampleRate,
                 bitrate = audioEncoderConfig.bitrate,
-                isStereo = audioEncoderConfig.channelCount == 2
+                isStereo = isStereo
             )
             mAudioCaptureManager.initialize(audioCaptureConfig)
 
             camera.startPreview()
             mStreamState.value = StreamState.Previewing
-            val audioLabel = if (actualSampleRate == AudioFormat.SAMPLE_RATE_UNSPECIFIED) {
-                "auto"
-            } else {
-                "$actualSampleRate"
-            }
             Timber.d(
                 "Preview started: ${videoConfig.width}x${videoConfig.height}@${videoConfig.fps}fps, " +
-                    "audio: ${audioLabel}Hz"
+                    "audio: ${sampleRate}Hz"
             )
         } catch (e: SecurityException) {
             Timber.e(e, "Camera or microphone permission denied")
@@ -139,6 +143,7 @@ class RtmpStreamManager @Inject constructor(
     }
 
     override fun stopPreview() {
+        mIsPrepared = false
         mAudioCaptureManager.release()
         stopCameraPreview()
         if (mStreamState.value !is StreamState.Streaming &&
@@ -156,6 +161,13 @@ class RtmpStreamManager @Inject constructor(
         }
         if (url.isBlank()) {
             mStreamState.value = StreamState.Error(StreamError.ConnectionFailed("Empty stream URL"))
+            return
+        }
+        if (!mIsPrepared) {
+            Timber.e("Encoder not prepared before startStream")
+            mStreamState.value = StreamState.Error(
+                StreamError.EncoderConfigFailed("Encoder not prepared")
+            )
             return
         }
 
@@ -247,6 +259,7 @@ class RtmpStreamManager @Inject constructor(
         mStatsJob?.cancel()
         mConnectionTimeoutJob?.cancel()
         mShouldReconnect = false
+        mIsPrepared = false
 
         mAudioCaptureManager.release()
         mBufferReleaseManager.release()
@@ -431,6 +444,18 @@ class RtmpStreamManager @Inject constructor(
         } catch (e: RuntimeException) {
             Timber.w(e, "Failed to stop RTMP stream")
         }
+    }
+
+    private fun resolveAudioSampleRate(preferred: Int, isStereo: Boolean): Int {
+        val channelConfig = if (isStereo) {
+            AudioFormat.CHANNEL_IN_STEREO
+        } else {
+            AudioFormat.CHANNEL_IN_MONO
+        }
+        val candidates = listOf(preferred) + SAMPLE_RATE_CANDIDATES
+        return candidates.distinct().firstOrNull { rate ->
+            AudioRecord.getMinBufferSize(rate, channelConfig, AudioFormat.ENCODING_PCM_16BIT) > 0
+        } ?: FALLBACK_SAMPLE_RATE
     }
 
     private fun maskUrl(url: String): String {
