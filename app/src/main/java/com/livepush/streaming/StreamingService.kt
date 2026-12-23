@@ -8,10 +8,12 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.livepush.R
 import com.livepush.app.MainActivity
@@ -40,6 +42,8 @@ class StreamingService : Service() {
     lateinit var mStreamManager: StreamManager
 
     private val mServiceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var mIsForeground: Boolean = false
+    private var mPendingStop: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -48,13 +52,8 @@ class StreamingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        try {
-            startForeground(NOTIFICATION_ID, createNotification())
-        } catch (e: SecurityException) {
-            Timber.e(e, "Foreground service notification denied")
-            stopSelf()
-        } catch (e: IllegalStateException) {
-            Timber.e(e, "Foreground service start not allowed")
+        val started = startForegroundSafely()
+        if (!started || mPendingStop) {
             stopSelf()
         }
         return START_NOT_STICKY
@@ -64,7 +63,35 @@ class StreamingService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        mIsForeground = false
+        mPendingStop = false
         mServiceScope.cancel()
+    }
+
+    private fun startForegroundSafely(): Boolean {
+        if (mIsForeground) return true
+        val notification = createNotification()
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            mIsForeground = true
+            true
+        } catch (e: SecurityException) {
+            Timber.e(e, "Foreground service permission denied")
+            false
+        } catch (e: IllegalStateException) {
+            Timber.e(e, "Foreground service start not allowed")
+            false
+        }
     }
 
     private fun observeStreamState() {
@@ -74,7 +101,7 @@ class StreamingService : Service() {
             }.collectLatest { (state, stats) ->
                 when (state) {
                     is StreamState.Idle, is StreamState.Previewing -> {
-                        stopSelf()
+                        requestStop()
                     }
                     is StreamState.Reconnecting -> {
                         val attempt = if (state.maxAttempts < 0) {
@@ -96,6 +123,14 @@ class StreamingService : Service() {
                     }
                 }
             }
+        }
+    }
+
+    private fun requestStop() {
+        if (mIsForeground) {
+            stopSelf()
+        } else {
+            mPendingStop = true
         }
     }
 

@@ -1,11 +1,16 @@
 package com.livepush.streaming
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.SurfaceView
+import androidx.core.content.ContextCompat
 import com.livepush.domain.model.StreamConfig
 import com.livepush.domain.model.StreamError
 import com.livepush.domain.model.StreamState
@@ -31,6 +36,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
+import java.net.URISyntaxException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -46,6 +56,11 @@ class RtmpStreamManager @Inject constructor(
         private const val MAX_RECONNECTION_DELAY = 30
         private const val RECONNECT_PAUSE_MS = 500L
         private const val STATS_INTERVAL_MS = 1000L
+        private const val SERVICE_STOP_DELAY_MS = 800L
+        private const val RTT_INTERVAL_MS = 5000L
+        private const val RTT_TIMEOUT_MS = 1500
+        private const val DEFAULT_RTMP_PORT = 1935
+        private const val DEFAULT_RTMPS_PORT = 443
         private const val FALLBACK_SAMPLE_RATE = 32000
         private val SAMPLE_RATE_CANDIDATES = listOf(44100, 48000, 32000, 22050, 16000, 8000)
     }
@@ -57,9 +72,12 @@ class RtmpStreamManager @Inject constructor(
     private val mStreamStats = MutableStateFlow(StreamStats())
     override val streamStats: StateFlow<StreamStats> = mStreamStats.asStateFlow()
     private val mScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val mMainHandler = Handler(Looper.getMainLooper())
     private var mStatsJob: Job? = null
+    private var mRttJob: Job? = null
     private var mReconnectionJob: Job? = null
     private var mConnectionTimeoutJob: Job? = null
+    private var mServiceGeneration: Int = 0
     private var mStreamStartTime: Long = 0L
     private var mStreamUrl: String? = null
     private var mReconnectionAttempt: Int = 0
@@ -93,13 +111,17 @@ class RtmpStreamManager @Inject constructor(
                 codec = audioConfig.codec
             )
             val isStereo = audioEncoderConfig.channelCount == 2
+            val isPortrait = videoConfig.height >= videoConfig.width
+            val shortSide = minOf(videoConfig.width, videoConfig.height)
+            val longSide = maxOf(videoConfig.width, videoConfig.height)
+            val rotation = resolveVideoRotation(isPortrait)
             val videoReady = camera.prepareVideo(
-                videoConfig.width,
-                videoConfig.height,
+                longSide,
+                shortSide,
                 videoConfig.fps,
                 videoConfig.bitrate,
                 videoConfig.keyFrameInterval,
-                CameraHelper.getCameraOrientation(mContext)
+                rotation
             )
             val sampleRate = resolveAudioSampleRate(audioEncoderConfig.sampleRate, isStereo)
             val audioReady = camera.prepareAudio(
@@ -120,7 +142,7 @@ class RtmpStreamManager @Inject constructor(
             mStreamState.value = StreamState.Previewing
             Timber.d(
                 "Preview started: ${videoConfig.width}x${videoConfig.height}@${videoConfig.fps}fps, " +
-                    "audio: ${sampleRate}Hz"
+                    "rotation=$rotation, audio: ${sampleRate}Hz"
             )
         } catch (e: SecurityException) {
             Timber.e(e, "Camera or microphone permission denied")
@@ -163,7 +185,11 @@ class RtmpStreamManager @Inject constructor(
         mShouldReconnect = true
         mReconnectionAttempt = 0
         mStreamState.value = StreamState.Connecting
-        startForegroundService()
+        if (hasStreamingPermissions()) {
+            startForegroundService()
+        } else {
+            Timber.w("Skip foreground service: camera or microphone permission missing")
+        }
 
         try {
             mBufferReleaseManager.reset()
@@ -184,6 +210,7 @@ class RtmpStreamManager @Inject constructor(
         mReconnectionJob?.cancel()
         mStatsJob?.cancel()
         mConnectionTimeoutJob?.cancel()
+        stopRttMeasurement()
         mShouldReconnect = false
         mAudioHealthMonitor.stopMonitoring()
         stopCameraStream()
@@ -241,6 +268,7 @@ class RtmpStreamManager @Inject constructor(
     override fun cancelReconnection() {
         mReconnectionJob?.cancel()
         mConnectionTimeoutJob?.cancel()
+        stopRttMeasurement()
         mShouldReconnect = false
         mReconnectionAttempt = 0
         stopCameraStream()
@@ -253,6 +281,7 @@ class RtmpStreamManager @Inject constructor(
         mReconnectionJob?.cancel()
         mStatsJob?.cancel()
         mConnectionTimeoutJob?.cancel()
+        stopRttMeasurement()
         mShouldReconnect = false
         mIsPrepared = false
 
@@ -282,11 +311,13 @@ class RtmpStreamManager @Inject constructor(
         mStreamState.value = StreamState.Streaming(mStreamStartTime)
         mAudioHealthMonitor.startMonitoring()
         startStatsCollection()
+        startRttMeasurement()
     }
 
     override fun onConnectionFailed(reason: String) {
         Timber.e("Connection failed: $reason")
         mConnectionTimeoutJob?.cancel()
+        stopRttMeasurement()
         mStreamState.value = StreamState.Error(StreamError.ConnectionFailed(reason))
         handleDisconnect()
     }
@@ -298,6 +329,7 @@ class RtmpStreamManager @Inject constructor(
     override fun onDisconnect() {
         Timber.d("Disconnected")
         mStatsJob?.cancel()
+        stopRttMeasurement()
         mAudioHealthMonitor.stopMonitoring()
         if (mStreamState.value is StreamState.Streaming) {
             mStreamState.value = StreamState.Error(StreamError.ConnectionLost("Connection lost"))
@@ -310,6 +342,7 @@ class RtmpStreamManager @Inject constructor(
         mShouldReconnect = false
         mReconnectionJob?.cancel()
         mConnectionTimeoutJob?.cancel()
+        stopRttMeasurement()
         stopForegroundService()
         mStreamState.value = StreamState.Error(
             StreamError.ConnectionFailed("Authentication failed")
@@ -412,27 +445,110 @@ class RtmpStreamManager @Inject constructor(
     }
 
     private fun startForegroundService() {
-        val intent = Intent(mContext, StreamingService::class.java)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                mContext.startForegroundService(intent)
-            } else {
-                mContext.startService(intent)
+        mMainHandler.post {
+            mServiceGeneration++
+            val intent = Intent(mContext, StreamingService::class.java)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    mContext.startForegroundService(intent)
+                } else {
+                    mContext.startService(intent)
+                }
+            } catch (e: IllegalStateException) {
+                Timber.e(e, "Foreground service start not allowed")
+            } catch (e: SecurityException) {
+                Timber.e(e, "Foreground service start denied")
             }
-        } catch (e: IllegalStateException) {
-            Timber.e(e, "Foreground service start not allowed")
-        } catch (e: SecurityException) {
-            Timber.e(e, "Foreground service start denied")
         }
     }
 
     private fun stopForegroundService() {
-        try {
-            mContext.stopService(Intent(mContext, StreamingService::class.java))
-        } catch (e: IllegalStateException) {
-            Timber.e(e, "Failed to stop foreground service")
+        mMainHandler.post {
+            val generation = ++mServiceGeneration
+            mMainHandler.postDelayed({
+                if (generation != mServiceGeneration) return@postDelayed
+                try {
+                    mContext.stopService(Intent(mContext, StreamingService::class.java))
+                } catch (e: IllegalStateException) {
+                    Timber.e(e, "Failed to stop foreground service")
+                } catch (e: SecurityException) {
+                    Timber.e(e, "Failed to stop foreground service")
+                }
+            }, SERVICE_STOP_DELAY_MS)
+        }
+    }
+
+    private fun hasStreamingPermissions(): Boolean {
+        val cameraGranted = ContextCompat.checkSelfPermission(
+            mContext,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        val audioGranted = ContextCompat.checkSelfPermission(
+            mContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        return cameraGranted && audioGranted
+    }
+
+    private fun resolveVideoRotation(isPortrait: Boolean): Int {
+        if (!isPortrait) return 0
+        val orientation = CameraHelper.getCameraOrientation(mContext)
+        return if (orientation == 90 || orientation == 270) orientation else 90
+    }
+
+    private fun startRttMeasurement() {
+        mRttJob?.cancel()
+        val endpoint = parseHostPort(mStreamUrl ?: return) ?: return
+        mRttJob = mScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                val latency = measureTcpLatency(endpoint.first, endpoint.second)
+                mStreamStats.update {
+                    it.copy(rtt = if (latency >= 0) latency.coerceAtLeast(1L) else 0L)
+                }
+                delay(RTT_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun stopRttMeasurement() {
+        mRttJob?.cancel()
+        mRttJob = null
+        mStreamStats.update { it.copy(rtt = 0L) }
+    }
+
+    private fun parseHostPort(url: String): Pair<String, Int>? {
+        val defaultPort = if (url.startsWith("rtmps://", ignoreCase = true)) {
+            DEFAULT_RTMPS_PORT
+        } else {
+            DEFAULT_RTMP_PORT
+        }
+        return try {
+            val uri = URI(url)
+            val host = uri.host
+            if (host.isNullOrBlank()) {
+                null
+            } else {
+                host to if (uri.port > 0) uri.port else defaultPort
+            }
+        } catch (e: URISyntaxException) {
+            Timber.w(e, "Invalid stream url for RTT probe")
+            null
+        }
+    }
+
+    private fun measureTcpLatency(host: String, port: Int): Long {
+        val start = System.nanoTime()
+        return try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(host, port), RTT_TIMEOUT_MS)
+            }
+            (System.nanoTime() - start) / 1_000_000L
+        } catch (e: IOException) {
+            -1L
+        } catch (e: IllegalArgumentException) {
+            -1L
         } catch (e: SecurityException) {
-            Timber.e(e, "Failed to stop foreground service")
+            -1L
         }
     }
 
