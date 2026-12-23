@@ -1,7 +1,10 @@
 package com.livepush.presentation.ui.settings
 
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,14 +37,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.livepush.R
 import com.livepush.domain.model.VideoCodec
 import com.livepush.presentation.viewmodel.SettingsViewModel
+import com.livepush.util.CrashLogger
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,6 +72,9 @@ fun SettingsScreen(
     var showConnectionTimeoutDialog by remember { mutableStateOf(false) }
     var showKeyframeIntervalDialog by remember { mutableStateOf(false) }
     var showLicensesDialog by remember { mutableStateOf(false) }
+    var showCrashLogDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val crashLog = remember(showCrashLogDialog) { CrashLogger.latestCrash(context) }
 
     // Resolution selection dialog
     if (showResolutionDialog) {
@@ -191,6 +201,14 @@ fun SettingsScreen(
     if (showLicensesDialog) {
         LicensesDialog(
             onDismiss = { showLicensesDialog = false }
+        )
+    }
+
+    // Crash log dialog
+    if (showCrashLogDialog) {
+        CrashLogDialog(
+            log = crashLog,
+            onDismiss = { showCrashLogDialog = false }
         )
     }
 
@@ -353,6 +371,17 @@ fun SettingsScreen(
                 SettingsItem(
                     title = stringResource(R.string.open_source_licenses),
                     onClick = { showLicensesDialog = true }
+                )
+            }
+            item {
+                SettingsItem(
+                    title = stringResource(R.string.crash_log),
+                    value = if (crashLog.isBlank()) {
+                        stringResource(R.string.crash_log_none)
+                    } else {
+                        stringResource(R.string.crash_log_found)
+                    },
+                    onClick = { showCrashLogDialog = true }
                 )
             }
 
@@ -1137,6 +1166,59 @@ private fun LicensesDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.confirm))
+            }
+        }
+    )
+}
+
+@Composable
+private fun CrashLogDialog(
+    log: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.crash_log)) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = log.ifBlank { stringResource(R.string.crash_log_empty) },
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = {
+            if (log.isNotBlank()) {
+                Row {
+                    TextButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(log))
+                            Toast.makeText(
+                                context,
+                                R.string.crash_log_copied,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    ) {
+                        Text(stringResource(R.string.copy))
+                    }
+                    TextButton(
+                        onClick = {
+                            CrashLogger.clear(context)
+                            onDismiss()
+                        }
+                    ) {
+                        Text(stringResource(R.string.clear))
+                    }
+                }
             }
         }
     )

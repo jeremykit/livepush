@@ -83,6 +83,13 @@
     <string name="about">关于</string>
     <string name="version">版本</string>
     <string name="open_source_licenses">开源许可</string>
+    <string name="crash_log">崩溃日志</string>
+    <string name="crash_log_none">暂无记录</string>
+    <string name="crash_log_found">最近一次崩溃</string>
+    <string name="crash_log_empty">暂无崩溃记录</string>
+    <string name="crash_log_copied">已复制崩溃日志</string>
+    <string name="copy">复制</string>
+    <string name="clear">清空</string>
 
     <!-- Notification -->
     <string name="notification_channel_name">推流服务</string>

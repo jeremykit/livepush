@@ -48,7 +48,15 @@ class StreamingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION_ID, createNotification())
+        try {
+            startForeground(NOTIFICATION_ID, createNotification())
+        } catch (e: SecurityException) {
+            Timber.e(e, "Foreground service notification denied")
+            stopSelf()
+        } catch (e: IllegalStateException) {
+            Timber.e(e, "Foreground service start not allowed")
+            stopSelf()
+        }
         return START_NOT_STICKY
     }
 
