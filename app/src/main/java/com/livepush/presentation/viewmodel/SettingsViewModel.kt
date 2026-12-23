@@ -85,7 +85,11 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun updateResolution(width: Int, height: Int) {
-        updateVideoConfig(streamConfig.value.videoConfig.copy(width = width, height = height))
+        val shortSide = minOf(width, height)
+        val longSide = maxOf(width, height)
+        updateVideoConfig(
+            streamConfig.value.videoConfig.copy(width = shortSide, height = longSide)
+        )
     }
 
     fun updateFps(fps: Int) {

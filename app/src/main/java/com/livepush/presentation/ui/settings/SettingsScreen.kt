@@ -472,14 +472,16 @@ private fun ResolutionDialog(
     onConfirm: (Int, Int) -> Unit
 ) {
     val resolutions = listOf(
-        Pair(640, 360) to "640 × 360 (360p)",
-        Pair(854, 480) to "854 × 480 (480p)",
-        Pair(1280, 720) to "1280 × 720 (720p)",
-        Pair(1920, 1080) to "1920 × 1080 (1080p)"
+        Pair(360, 640) to "360 × 640 (360p)",
+        Pair(480, 854) to "480 × 854 (480p)",
+        Pair(720, 1280) to "720 × 1280 (720p)",
+        Pair(1080, 1920) to "1080 × 1920 (1080p)"
     )
 
     var selectedResolution by remember {
-        mutableStateOf(Pair(currentWidth, currentHeight))
+        mutableStateOf(
+            Pair(minOf(currentWidth, currentHeight), maxOf(currentWidth, currentHeight))
+        )
     }
 
     AlertDialog(

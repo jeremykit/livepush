@@ -26,6 +26,9 @@ class SettingsRepositoryImpl @Inject constructor(
 ) : SettingsRepository {
 
     companion object {
+        private const val DEFAULT_VIDEO_WIDTH = 720
+        private const val DEFAULT_VIDEO_HEIGHT = 1280
+
         // Video Settings
         val VIDEO_WIDTH = intPreferencesKey("video_width")
         val VIDEO_HEIGHT = intPreferencesKey("video_height")
@@ -65,10 +68,12 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override fun getStreamConfig(): Flow<StreamConfig> {
         return mDataStore.data.map { prefs ->
+            val storedWidth = prefs[VIDEO_WIDTH] ?: DEFAULT_VIDEO_WIDTH
+            val storedHeight = prefs[VIDEO_HEIGHT] ?: DEFAULT_VIDEO_HEIGHT
             StreamConfig(
                 videoConfig = VideoConfig(
-                    width = prefs[VIDEO_WIDTH] ?: 1280,
-                    height = prefs[VIDEO_HEIGHT] ?: 720,
+                    width = minOf(storedWidth, storedHeight),
+                    height = maxOf(storedWidth, storedHeight),
                     fps = prefs[VIDEO_FPS] ?: 30,
                     bitrate = prefs[VIDEO_BITRATE] ?: 2_000_000,
                     codec = parseEnum(prefs[VIDEO_CODEC], VideoCodec::class.java, VideoCodec.H264),

@@ -8,8 +8,8 @@ data class StreamConfig(
 )
 
 data class VideoConfig(
-    val width: Int = 1280,
-    val height: Int = 720,
+    val width: Int = 720,
+    val height: Int = 1280,
     val fps: Int = 30,
     val bitrate: Int = 2_000_000,
     val codec: VideoCodec = VideoCodec.H264,
