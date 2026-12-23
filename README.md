@@ -109,7 +109,7 @@ cd livepush
 |---------|---------|
 | Push/PR 到 main/master | 构建 Debug APK + Lint 检查 |
 | 推送 Tag (v*) | 构建签名 Release APK，自动发布到 Releases |
-| 手动触发 | 在 Actions 页面点击 `Run workflow` |
+| 手动触发 | 在 Actions 页面运行工作流；可选择只构建，或发布签名 APK 到 Releases |
 
 ### 配置签名密钥（首次发布前需要）
 
@@ -146,7 +146,17 @@ base64 -i livepush.jks           # Linux，输出到终端
 | `SIGNING_KEY_PASSWORD` | 创建密钥时设置的密钥密码 |
 | `SIGNING_STORE_PASSWORD` | 创建密钥时设置的密钥库密码 |
 
-### 发布新版本
+### 手动发布新版本
+
+配置好 Secrets 后，也可以在 GitHub 上手动发布，不需要本地创建或推送 Tag：
+
+1. 打开仓库的 `Actions` → `Android CI` → `Run workflow`。
+2. 选择 `main` 分支，勾选 `Publish a signed APK to GitHub Releases`，填写新的版本标签，例如 `v1.0.1`。
+3. 点击 `Run workflow`。工作流会构建并签名 APK、创建 Release，并将 `.apk` 文件作为 Release 附件上传。
+
+常规 Push 构建生成的 Actions Artifact 会以 ZIP 形式下载；从 Releases 下载的则是可直接安装的签名 `.apk`。
+
+### 推送 Tag 发布新版本
 
 配置好 Secrets 后，发布新版本只需两条命令：
 

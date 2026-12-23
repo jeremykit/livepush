@@ -8,6 +8,16 @@ on:
   pull_request:
     branches: [ master, main ]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish a signed APK to GitHub Releases
+        required: true
+        default: false
+        type: boolean
+      release_tag:
+        description: Release version tag (for example, v1.0.0)
+        required: false
+        type: string
 
 jobs:
   build:
@@ -41,12 +51,31 @@ jobs:
         name: app-debug
         path: app/build/outputs/apk/debug/app-debug.apk
 
+    - name: Validate release tag
+      if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+      env:
+        RELEASE_TAG: ${{ inputs.release_tag }}
+      run: |
+        if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+          echo "Provide a version tag such as v1.0.0."
+          exit 1
+        fi
+
+        if ! remote_tags="$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG")"; then
+          echo "Unable to check whether the release tag already exists."
+          exit 1
+        fi
+        if [[ -n "$remote_tags" ]]; then
+          echo "Release tag $RELEASE_TAG already exists; choose a new version."
+          exit 1
+        fi
+
     - name: Build Release APK (unsigned)
-      if: startsWith(github.ref, 'refs/tags/v')
+      if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
       run: ./gradlew assembleRelease
 
     - name: Sign Release APK
-      if: startsWith(github.ref, 'refs/tags/v')
+      if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
       uses: r0adkll/sign-android-release@v1
       id: sign_app
       with:
@@ -59,16 +88,18 @@ jobs:
         BUILD_TOOLS_VERSION: "34.0.0"
 
     - name: Upload Release APK
-      if: startsWith(github.ref, 'refs/tags/v')
+      if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
       uses: actions/upload-artifact@v4
       with:
         name: app-release-signed
         path: ${{ steps.sign_app.outputs.signedReleaseFile }}
 
     - name: Create Release
-      if: startsWith(github.ref, 'refs/tags/v')
+      if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
       uses: softprops/action-gh-release@v2
       with:
+        tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && inputs.release_tag || github.ref_name }}
+        target_commitish: ${{ github.sha }}
         files: ${{ steps.sign_app.outputs.signedReleaseFile }}
         generate_release_notes: true
       env:
