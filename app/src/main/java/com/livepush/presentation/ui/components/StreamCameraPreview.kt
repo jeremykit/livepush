@@ -1,5 +1,6 @@
 package com.livepush.presentation.ui.components
 
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewGroup
 import androidx.compose.runtime.Composable
@@ -26,9 +27,24 @@ fun StreamCameraPreview(
         }
     }
 
-    DisposableEffect(surfaceView) {
-        onSurfaceReady(surfaceView)
+    val surfaceCallback = remember {
+        object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                onSurfaceReady(surfaceView)
+            }
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                onSurfaceDestroyed()
+            }
+        }
+    }
+
+    DisposableEffect(surfaceView, surfaceCallback) {
+        surfaceView.holder.addCallback(surfaceCallback)
         onDispose {
+            surfaceView.holder.removeCallback(surfaceCallback)
             onSurfaceDestroyed()
         }
     }

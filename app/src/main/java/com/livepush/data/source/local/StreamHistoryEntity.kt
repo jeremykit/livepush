@@ -2,6 +2,7 @@ package com.livepush.data.source.local
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.livepush.domain.model.StreamHistory
 import com.livepush.domain.model.StreamProtocol
 
 @Entity(tableName = "stream_history")
@@ -14,7 +15,7 @@ data class StreamHistoryEntity(
     val usageCount: Int = 1
 )
 
-fun StreamHistoryEntity.toDomain() = com.livepush.domain.model.StreamHistory(
+fun StreamHistoryEntity.toDomain() = StreamHistory(
     id = id,
     url = url,
     protocol = StreamProtocol.valueOf(protocol),
@@ -22,7 +23,7 @@ fun StreamHistoryEntity.toDomain() = com.livepush.domain.model.StreamHistory(
     usageCount = usageCount
 )
 
-fun com.livepush.domain.model.StreamHistory.toEntity() = StreamHistoryEntity(
+fun StreamHistory.toEntity() = StreamHistoryEntity(
     id = id,
     url = url,
     protocol = protocol.name,

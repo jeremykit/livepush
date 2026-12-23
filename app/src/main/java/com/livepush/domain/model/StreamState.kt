@@ -12,7 +12,9 @@ sealed class StreamState {
 
 sealed class StreamError : Exception() {
     data class ConnectionFailed(override val message: String) : StreamError()
-    data class ConnectionTimeout(val timeout: Long) : StreamError()
+    data class ConnectionTimeout(val timeout: Long) : StreamError() {
+        override val message: String get() = "Connection timeout: ${timeout / 1000}s"
+    }
     data class ConnectionLost(val reason: String) : StreamError()
     data class EncoderNotSupported(val codec: String) : StreamError()
     data class EncoderConfigFailed(override val message: String) : StreamError()
@@ -42,8 +44,4 @@ data class AudioHealthMetrics(
     val sampleRate: Int = 44100,
     val encodingLatency: Long = 0,
     val timestamp: Long = System.currentTimeMillis()
-<<<<<<< HEAD
 )
-=======
-)
->>>>>>> c4059d0c7434ae92f1973b9b2be54d064fd3f4f0

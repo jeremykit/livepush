@@ -1,14 +1,18 @@
 package com.livepush.streaming
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.livepush.R
 import com.livepush.app.MainActivity
 import com.livepush.domain.model.StreamState
@@ -16,10 +20,12 @@ import com.livepush.domain.usecase.StreamManager
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -31,15 +37,13 @@ class StreamingService : Service() {
     }
 
     @Inject
-    lateinit var streamManager: StreamManager
+    lateinit var mStreamManager: StreamManager
 
-    private val serviceScope = CoroutineScope(Dispatchers.Main + Job())
-    private var notificationManager: NotificationManager? = null
+    private val mServiceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        notificationManager = getSystemService(NotificationManager::class.java)
         observeStreamState()
     }
 
@@ -52,39 +56,62 @@ class StreamingService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        serviceScope.cancel()
+        mServiceScope.cancel()
     }
 
     private fun observeStreamState() {
-        serviceScope.launch {
-            streamManager.streamState.collectLatest { state ->
-                updateNotification(state)
+        mServiceScope.launch {
+            combine(mStreamManager.streamState, mStreamManager.streamStats) { state, stats ->
+                state to stats
+            }.collectLatest { (state, stats) ->
+                when (state) {
+                    is StreamState.Idle, is StreamState.Previewing -> {
+                        stopSelf()
+                    }
+                    is StreamState.Reconnecting -> {
+                        val attempt = if (state.maxAttempts < 0) {
+                            getString(R.string.reconnect_attempt_unlimited, state.attempt)
+                        } else {
+                            getString(R.string.reconnect_attempt, state.attempt, state.maxAttempts)
+                        }
+                        updateNotification(getString(R.string.reconnecting) + " " + attempt)
+                    }
+                    is StreamState.Streaming -> {
+                        val text = getString(
+                            R.string.notification_streaming_format,
+                            formatDuration(stats.duration)
+                        )
+                        updateNotification(text)
+                    }
+                    else -> {
+                        updateNotification()
+                    }
+                }
             }
         }
     }
 
-    private fun updateNotification(state: StreamState) {
-        val notification = when (state) {
-            is StreamState.Reconnecting -> {
-                createNotification(
-                    contentText = getString(
-                        R.string.reconnecting
-                    ) + " " + getString(
-                        R.string.reconnect_attempt,
-                        state.attempt,
-                        state.maxAttempts
-                    )
-                )
-            }
-            is StreamState.Streaming -> {
-                createNotification()
-            }
-            else -> {
-                // For other states, keep the default notification
-                createNotification()
-            }
+    private fun updateNotification(contentText: String? = null) {
+        if (!canPostNotification()) return
+        val text = contentText ?: getString(R.string.notification_text)
+        try {
+            NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, createNotification(text))
+        } catch (e: SecurityException) {
+            Timber.e(e, "Failed to update streaming notification")
         }
-        notificationManager?.notify(NOTIFICATION_ID, notification)
+    }
+
+    private fun canPostNotification(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun formatDuration(millis: Long): String {
+        val seconds = (millis / 1000) % 60
+        val minutes = (millis / (1000 * 60)) % 60
+        val hours = millis / (1000 * 60 * 60)
+        return String.format("%02d:%02d:%02d", hours, minutes, seconds)
     }
 
     private fun createNotificationChannel() {
@@ -96,8 +123,7 @@ class StreamingService : Service() {
             ).apply {
                 description = getString(R.string.notification_channel_description)
             }
-            val notificationManager = getSystemService(NotificationManager::class.java)
-            notificationManager.createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 
@@ -108,7 +134,7 @@ class StreamingService : Service() {
             this,
             0,
             Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)

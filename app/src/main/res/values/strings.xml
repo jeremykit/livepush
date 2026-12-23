@@ -15,15 +15,18 @@
     <string name="paste">粘贴</string>
     <string name="scan_qr">扫码</string>
     <string name="protocol">推流协议</string>
+    <string name="protocol_rtmp">RTMP</string>
+    <string name="protocol_webrtc_soon">WebRTC 暂不支持</string>
+    <string name="unsupported_protocol_url">当前仅支持 RTMP 推流地址</string>
     <string name="start_streaming">开始推流</string>
     <string name="recent_history">最近使用</string>
+    <string name="invalid_stream_url_input">请输入有效的推流地址</string>
 
     <!-- Stream Screen -->
     <string name="live">直播中</string>
     <string name="switch_camera">切换</string>
     <string name="flash">闪光</string>
     <string name="mute">静音</string>
-    <string name="beauty">美颜</string>
     <string name="stop">停止</string>
     <string name="bitrate">码率</string>
     <string name="fps">帧率</string>
@@ -35,6 +38,10 @@
     <string name="flash_on">打开闪光灯</string>
     <string name="flash_off">关闭闪光灯</string>
     <string name="pick_from_gallery">从相册选择</string>
+    <string name="invalid_stream_url">无效的推流地址</string>
+    <string name="qr_not_found">未识别到二维码</string>
+    <string name="image_read_failed">图片读取失败</string>
+    <string name="qr_decode_failed">二维码解析失败</string>
 
     <!-- Settings Screen -->
     <string name="video_settings">视频设置</string>
@@ -105,11 +112,10 @@
     <!-- Stream Screen -->
     <string name="stop_stream_confirm">确定要停止推流吗？</string>
     <string name="stream_error">推流错误</string>
-<<<<<<< HEAD
     <string name="reconnecting">正在重连...</string>
     <string name="reconnect_attempt">尝试 %1$d/%2$d</string>
-=======
->>>>>>> c4059d0c7434ae92f1973b9b2be54d064fd3f4f0
+    <string name="reconnect_attempt_unlimited">尝试 %1$d 次</string>
+    <string name="notification_streaming_format">已推流 %1$s</string>
 
     <!-- Confirmation Dialogs -->
     <string name="start_stream_confirm_title">开始推流</string>
@@ -136,10 +142,4 @@
     <string name="confirm_camera_switch_summary">切换摄像头前显示确认对话框</string>
     <string name="confirm_delete_history">删除历史时确认</string>
     <string name="confirm_delete_history_summary">删除历史记录前显示确认对话框</string>
-<<<<<<< HEAD
 </resources>
-=======
-    <string name="reconnecting">正在重连...</string>
-    <string name="reconnect_attempt">尝试 %1$d/%2$d</string>
-</resources>
->>>>>>> c4059d0c7434ae92f1973b9b2be54d064fd3f4f0

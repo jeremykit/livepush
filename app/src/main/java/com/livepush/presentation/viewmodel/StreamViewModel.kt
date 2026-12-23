@@ -1,7 +1,6 @@
 package com.livepush.presentation.viewmodel
 
 import android.view.SurfaceView
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.livepush.domain.model.StreamConfig
@@ -16,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -26,7 +26,6 @@ data class StreamUiState(
     val isMuted: Boolean = false,
     val isFlashOn: Boolean = false,
     val isFrontCamera: Boolean = false,
-    val showBeautyPanel: Boolean = false,
     val duration: Long = 0L,
     val formattedDuration: String = "00:00:00",
     val streamUrl: String = "",
@@ -35,19 +34,18 @@ data class StreamUiState(
 
 @HiltViewModel
 class StreamViewModel @Inject constructor(
-    private val settingsRepository: SettingsRepository,
-    private val streamManager: StreamManager,
-    savedStateHandle: SavedStateHandle
+    private val mSettingsRepository: SettingsRepository,
+    private val mStreamManager: StreamManager
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(StreamUiState())
-    val uiState: StateFlow<StreamUiState> = _uiState.asStateFlow()
+    private val mUiState = MutableStateFlow(StreamUiState())
+    val uiState: StateFlow<StreamUiState> = mUiState.asStateFlow()
 
-    val streamState: StateFlow<StreamState> = streamManager.streamState
+    val streamState: StateFlow<StreamState> = mStreamManager.streamState
 
-    val streamStats: StateFlow<StreamStats> = streamManager.streamStats
+    val streamStats: StateFlow<StreamStats> = mStreamManager.streamStats
 
-    val streamConfig: StateFlow<StreamConfig> = settingsRepository
+    val streamConfig: StateFlow<StreamConfig> = mSettingsRepository
         .getStreamConfig()
         .stateIn(
             scope = viewModelScope,
@@ -55,7 +53,7 @@ class StreamViewModel @Inject constructor(
             initialValue = StreamConfig()
         )
 
-    val streamConfirmationEnabled: StateFlow<Boolean> = settingsRepository
+    val streamConfirmationEnabled: StateFlow<Boolean> = mSettingsRepository
         .getStreamConfirmationEnabled()
         .stateIn(
             scope = viewModelScope,
@@ -63,96 +61,149 @@ class StreamViewModel @Inject constructor(
             initialValue = true
         )
 
-    private var durationJob: Job? = null
-    private var streamStartTime: Long = 0L
-    private var currentSurfaceView: SurfaceView? = null
+    private var mDurationJob: Job? = null
+    private var mStreamStartTime: Long = 0L
+    private var mCurrentSurfaceView: SurfaceView? = null
+    private var mIsSurfaceReady: Boolean = false
+    private var mLastPreviewConfig: StreamConfig? = null
 
     init {
-        // 监听推流状态变化
+        observeStreamState()
+        observeNetworkSettings()
+        observeStreamConfig()
+    }
+
+    fun setStreamUrl(url: String) {
+        mUiState.update { it.copy(streamUrl = url) }
+    }
+
+    fun onSurfaceReady(surfaceView: SurfaceView) {
+        mCurrentSurfaceView = surfaceView
+        mIsSurfaceReady = true
+        startPreview()
+    }
+
+    fun onSurfaceDestroyed() {
+        mIsSurfaceReady = false
+        mCurrentSurfaceView = null
+        mLastPreviewConfig = null
+        mStreamManager.stopPreview()
+    }
+
+    fun startPreview() {
+        val surface = mCurrentSurfaceView ?: return
+        val config = streamConfig.value
+        mLastPreviewConfig = config
+        mStreamManager.startPreview(surface, config)
+    }
+
+    fun startStream() {
+        val url = mUiState.value.streamUrl
+        if (url.isNotBlank()) {
+            mStreamManager.startStream(url)
+        }
+    }
+
+    fun stopStream() {
+        mDurationJob?.cancel()
+        mStreamManager.stopStream()
+    }
+
+    fun cancelReconnection() {
+        mStreamManager.cancelReconnection()
+    }
+
+    fun toggleMute() {
+        val newMuted = !mUiState.value.isMuted
+        mUiState.update { it.copy(isMuted = newMuted) }
+        mStreamManager.setMuted(newMuted)
+    }
+
+    fun toggleFlash() {
+        val newFlash = !mUiState.value.isFlashOn
+        mUiState.update { it.copy(isFlashOn = newFlash) }
+        mStreamManager.enableTorch(newFlash)
+    }
+
+    fun switchCamera() {
+        mStreamManager.switchCamera()
+        mUiState.update { it.copy(isFrontCamera = mStreamManager.isFrontCamera) }
+    }
+
+    fun onBackPressed() {
+        val isStreaming = streamState.value is StreamState.Streaming
+        val confirmationEnabled = streamConfirmationEnabled.value
+        if (isStreaming && confirmationEnabled) {
+            mUiState.update { it.copy(showNavigationDialog = true) }
+        }
+    }
+
+    fun confirmNavigation() {
+        stopStream()
+        mUiState.update { it.copy(showNavigationDialog = false) }
+    }
+
+    fun dismissNavigationDialog() {
+        mUiState.update { it.copy(showNavigationDialog = false) }
+    }
+
+    private fun observeStreamState() {
         viewModelScope.launch {
-            streamManager.streamState.collect { state ->
+            mStreamManager.streamState.collect { state ->
                 when (state) {
                     is StreamState.Streaming -> {
-                        streamStartTime = state.startTime
+                        mStreamStartTime = state.startTime
                         startDurationTimer()
                     }
                     is StreamState.Previewing, is StreamState.Idle -> {
-                        durationJob?.cancel()
-                        _uiState.update { it.copy(duration = 0L, formattedDuration = "00:00:00", showNavigationDialog = false) }
+                        mDurationJob?.cancel()
+                        mUiState.update {
+                            it.copy(duration = 0L, formattedDuration = "00:00:00", showNavigationDialog = false)
+                        }
                     }
                     is StreamState.Error -> {
-                        // Dismiss navigation dialog if stream fails
-                        _uiState.update { it.copy(showNavigationDialog = false) }
+                        mUiState.update { it.copy(showNavigationDialog = false) }
                     }
-                    else -> {}
+                    else -> Unit
                 }
             }
         }
     }
 
-    fun setStreamUrl(url: String) {
-        _uiState.update { it.copy(streamUrl = url) }
-    }
-
-    fun onSurfaceReady(surfaceView: SurfaceView) {
-        currentSurfaceView = surfaceView
-        startPreview()
-    }
-
-    fun onSurfaceDestroyed() {
-        streamManager.stopPreview()
-        currentSurfaceView = null
-    }
-
-    fun startPreview() {
-        currentSurfaceView?.let { surface ->
-            streamManager.startPreview(surface, streamConfig.value)
+    private fun observeNetworkSettings() {
+        viewModelScope.launch {
+            combine(
+                mSettingsRepository.getAutoReconnect(),
+                mSettingsRepository.observeMaxReconnectAttempts(),
+                mSettingsRepository.observeConnectionTimeout()
+            ) { autoReconnect, maxRetries, timeout ->
+                Triple(autoReconnect, maxRetries, timeout)
+            }.collect { (autoReconnect, maxRetries, timeout) ->
+                mStreamManager.updateNetworkSettings(autoReconnect, maxRetries, timeout)
+            }
         }
     }
 
-    fun startStream() {
-        val url = _uiState.value.streamUrl
-        if (url.isNotBlank()) {
-            streamManager.startStream(url)
+    private fun observeStreamConfig() {
+        viewModelScope.launch {
+            streamConfig.collect { config ->
+                val state = mStreamManager.streamState.value
+                val isBusy = state is StreamState.Streaming ||
+                    state is StreamState.Connecting ||
+                    state is StreamState.Reconnecting
+                if (mIsSurfaceReady && !isBusy && config != mLastPreviewConfig) {
+                    startPreview()
+                }
+            }
         }
-    }
-
-    fun stopStream() {
-        durationJob?.cancel()
-        streamManager.stopStream()
-    }
-
-    fun cancelReconnection() {
-        streamManager.cancelReconnection()
-    }
-
-    fun toggleMute() {
-        val newMuted = !_uiState.value.isMuted
-        _uiState.update { it.copy(isMuted = newMuted) }
-        streamManager.setMuted(newMuted)
-    }
-
-    fun toggleFlash() {
-        val newFlash = !_uiState.value.isFlashOn
-        _uiState.update { it.copy(isFlashOn = newFlash) }
-        streamManager.enableTorch(newFlash)
-    }
-
-    fun switchCamera() {
-        streamManager.switchCamera()
-        _uiState.update { it.copy(isFrontCamera = streamManager.isFrontCamera) }
-    }
-
-    fun toggleBeautyPanel() {
-        _uiState.update { it.copy(showBeautyPanel = !it.showBeautyPanel) }
     }
 
     private fun startDurationTimer() {
-        durationJob?.cancel()
-        durationJob = viewModelScope.launch {
+        mDurationJob?.cancel()
+        mDurationJob = viewModelScope.launch {
             while (isActive) {
-                val duration = System.currentTimeMillis() - streamStartTime
-                _uiState.update {
+                val duration = System.currentTimeMillis() - mStreamStartTime
+                mUiState.update {
                     it.copy(
                         duration = duration,
                         formattedDuration = formatDuration(duration)
@@ -170,28 +221,9 @@ class StreamViewModel @Inject constructor(
         return String.format("%02d:%02d:%02d", hours, minutes, seconds)
     }
 
-    fun onBackPressed() {
-        val isStreaming = streamState.value is StreamState.Streaming
-        val confirmationEnabled = streamConfirmationEnabled.value
-
-        if (isStreaming && confirmationEnabled) {
-            _uiState.update { it.copy(showNavigationDialog = true) }
-        }
-        // If not streaming or confirmation disabled, navigation will proceed (handled by UI)
-    }
-
-    fun confirmNavigation() {
-        stopStream()
-        _uiState.update { it.copy(showNavigationDialog = false) }
-    }
-
-    fun dismissNavigationDialog() {
-        _uiState.update { it.copy(showNavigationDialog = false) }
-    }
-
     override fun onCleared() {
         super.onCleared()
-        durationJob?.cancel()
-        streamManager.release()
+        mDurationJob?.cancel()
+        mStreamManager.release()
     }
 }

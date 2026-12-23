@@ -1,6 +1,7 @@
 package com.livepush.app
 
 import android.app.Application
+import com.livepush.BuildConfig
 import dagger.hilt.android.HiltAndroidApp
 import timber.log.Timber
 
@@ -13,7 +14,7 @@ class LivePushApplication : Application() {
     }
 
     private fun initTimber() {
-        if (com.livepush.BuildConfig.DEBUG) {
+        if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
         }
     }

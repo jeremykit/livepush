@@ -9,12 +9,10 @@ import com.livepush.domain.model.VideoConfig
 import com.livepush.domain.repository.SettingsRepository
 import com.livepush.domain.repository.StreamHistoryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -28,14 +26,31 @@ data class SettingsUiState(
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    private val settingsRepository: SettingsRepository,
-    private val historyRepository: StreamHistoryRepository
+    private val mSettingsRepository: SettingsRepository,
+    private val mHistoryRepository: StreamHistoryRepository
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(SettingsUiState())
-    val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+    val uiState: StateFlow<SettingsUiState> = combine(
+        mSettingsRepository.getAutoReconnect(),
+        mSettingsRepository.observeMaxReconnectAttempts(),
+        mSettingsRepository.observeConnectionTimeout(),
+        mSettingsRepository.getHardwareEncoder(),
+        mSettingsRepository.getNoiseReduction()
+    ) { autoReconnect, maxAttempts, timeout, hardwareEncoder, noiseReduction ->
+        SettingsUiState(
+            autoReconnect = autoReconnect,
+            maxReconnectAttempts = maxAttempts,
+            connectionTimeout = timeout,
+            hardwareEncoder = hardwareEncoder,
+            noiseReduction = noiseReduction
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = SettingsUiState()
+    )
 
-    val streamConfig: StateFlow<StreamConfig> = settingsRepository
+    val streamConfig: StateFlow<StreamConfig> = mSettingsRepository
         .getStreamConfig()
         .stateIn(
             scope = viewModelScope,
@@ -43,35 +58,18 @@ class SettingsViewModel @Inject constructor(
             initialValue = StreamConfig()
         )
 
-    val streamConfirmationEnabled: StateFlow<Boolean> = settingsRepository
+    val streamConfirmationEnabled: StateFlow<Boolean> = mSettingsRepository
         .getStreamConfirmationEnabled()
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = true
         )
-<<<<<<< HEAD
-
-=======
->>>>>>> c4059d0c7434ae92f1973b9b2be54d064fd3f4f0
-    init {
-        // Load network settings from DataStore
-        viewModelScope.launch {
-            val maxAttempts = settingsRepository.getMaxReconnectAttempts()
-            val timeout = settingsRepository.getConnectionTimeout()
-            _uiState.update {
-                it.copy(
-                    maxReconnectAttempts = maxAttempts,
-                    connectionTimeout = timeout
-                )
-            }
-        }
-    }
 
     fun updateVideoConfig(videoConfig: VideoConfig) {
         viewModelScope.launch {
             val currentConfig = streamConfig.value
-            settingsRepository.updateStreamConfig(
+            mSettingsRepository.updateStreamConfig(
                 currentConfig.copy(videoConfig = videoConfig)
             )
         }
@@ -80,147 +78,83 @@ class SettingsViewModel @Inject constructor(
     fun updateAudioConfig(audioConfig: AudioConfig) {
         viewModelScope.launch {
             val currentConfig = streamConfig.value
-            settingsRepository.updateStreamConfig(
+            mSettingsRepository.updateStreamConfig(
                 currentConfig.copy(audioConfig = audioConfig)
             )
         }
     }
 
-<<<<<<< HEAD
-=======
-    fun updateStreamConfirmationEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setStreamConfirmationEnabled(enabled)
->>>>>>> c4059d0c7434ae92f1973b9b2be54d064fd3f4f0
     fun updateResolution(width: Int, height: Int) {
-        viewModelScope.launch {
-            val currentConfig = streamConfig.value
-            settingsRepository.updateStreamConfig(
-                currentConfig.copy(
-                    videoConfig = currentConfig.videoConfig.copy(
-                        width = width,
-                        height = height
-                    )
-                )
-            )
-        }
+        updateVideoConfig(streamConfig.value.videoConfig.copy(width = width, height = height))
     }
 
     fun updateFps(fps: Int) {
-        viewModelScope.launch {
-            val currentConfig = streamConfig.value
-            settingsRepository.updateStreamConfig(
-                currentConfig.copy(
-                    videoConfig = currentConfig.videoConfig.copy(fps = fps)
-                )
-            )
-        }
+        updateVideoConfig(streamConfig.value.videoConfig.copy(fps = fps))
     }
 
     fun updateBitrate(bitrate: Int) {
-        viewModelScope.launch {
-            val currentConfig = streamConfig.value
-            settingsRepository.updateStreamConfig(
-                currentConfig.copy(
-                    videoConfig = currentConfig.videoConfig.copy(bitrate = bitrate)
-                )
-            )
-        }
+        updateVideoConfig(streamConfig.value.videoConfig.copy(bitrate = bitrate))
     }
 
     fun updateCodec(codec: VideoCodec) {
-        viewModelScope.launch {
-            val currentConfig = streamConfig.value
-            settingsRepository.updateStreamConfig(
-                currentConfig.copy(
-                    videoConfig = currentConfig.videoConfig.copy(codec = codec)
-                )
-            )
-        }
+        updateVideoConfig(streamConfig.value.videoConfig.copy(codec = codec))
     }
 
     fun updateKeyFrameInterval(interval: Int) {
-        viewModelScope.launch {
-            val currentConfig = streamConfig.value
-            settingsRepository.updateStreamConfig(
-                currentConfig.copy(
-                    videoConfig = currentConfig.videoConfig.copy(keyFrameInterval = interval)
-                )
-            )
-        }
+        updateVideoConfig(streamConfig.value.videoConfig.copy(keyFrameInterval = interval))
     }
 
     fun updateSampleRate(sampleRate: Int) {
-        viewModelScope.launch {
-            val currentConfig = streamConfig.value
-            settingsRepository.updateStreamConfig(
-                currentConfig.copy(
-                    audioConfig = currentConfig.audioConfig.copy(sampleRate = sampleRate)
-                )
-            )
-        }
+        updateAudioConfig(streamConfig.value.audioConfig.copy(sampleRate = sampleRate))
     }
 
     fun updateAudioBitrate(bitrate: Int) {
-        viewModelScope.launch {
-            val currentConfig = streamConfig.value
-            settingsRepository.updateStreamConfig(
-                currentConfig.copy(
-                    audioConfig = currentConfig.audioConfig.copy(bitrate = bitrate)
-                )
-            )
-        }
+        updateAudioConfig(streamConfig.value.audioConfig.copy(bitrate = bitrate))
     }
 
     fun updateChannels(channels: Int) {
-        viewModelScope.launch {
-            val currentConfig = streamConfig.value
-            settingsRepository.updateStreamConfig(
-                currentConfig.copy(
-                    audioConfig = currentConfig.audioConfig.copy(channelCount = channels)
-                )
-            )
-        }
+        updateAudioConfig(streamConfig.value.audioConfig.copy(channelCount = channels))
     }
 
-<<<<<<< HEAD
     fun updateStreamConfirmationEnabled(enabled: Boolean) {
         viewModelScope.launch {
-            settingsRepository.setStreamConfirmationEnabled(enabled)
+            mSettingsRepository.setStreamConfirmationEnabled(enabled)
         }
     }
 
-=======
->>>>>>> c4059d0c7434ae92f1973b9b2be54d064fd3f4f0
     fun updateAutoReconnect(enabled: Boolean) {
-        _uiState.update { it.copy(autoReconnect = enabled) }
+        viewModelScope.launch {
+            mSettingsRepository.setAutoReconnect(enabled)
+        }
     }
 
     fun updateMaxReconnectAttempts(attempts: Int) {
         viewModelScope.launch {
-            settingsRepository.setMaxReconnectAttempts(attempts)
-            _uiState.update { it.copy(maxReconnectAttempts = attempts) }
+            mSettingsRepository.setMaxReconnectAttempts(attempts)
         }
     }
 
     fun updateConnectionTimeout(timeout: Int) {
         viewModelScope.launch {
-            settingsRepository.setConnectionTimeout(timeout)
-            _uiState.update { it.copy(connectionTimeout = timeout) }
+            mSettingsRepository.setConnectionTimeout(timeout)
         }
     }
 
     fun updateHardwareEncoder(enabled: Boolean) {
-        _uiState.update { it.copy(hardwareEncoder = enabled) }
+        viewModelScope.launch {
+            mSettingsRepository.setHardwareEncoder(enabled)
+        }
     }
 
     fun updateNoiseReduction(enabled: Boolean) {
-        _uiState.update { it.copy(noiseReduction = enabled) }
+        viewModelScope.launch {
+            mSettingsRepository.setNoiseReduction(enabled)
+        }
     }
 
     fun clearHistory() {
         viewModelScope.launch {
-            historyRepository.deleteAllHistory()
+            mHistoryRepository.deleteAllHistory()
         }
     }
 }
