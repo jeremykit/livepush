@@ -11,14 +11,12 @@ import com.livepush.domain.model.StreamError
 import com.livepush.domain.model.StreamState
 import com.livepush.domain.model.StreamStats
 import com.livepush.domain.usecase.StreamManager
-import com.livepush.streaming.capture.AudioCaptureConfig
-import com.livepush.streaming.capture.AudioCaptureManager
 import com.livepush.streaming.encoder.AudioEncoderConfig
 import com.livepush.streaming.encoder.BufferReleaseManager
 import com.livepush.streaming.monitor.AudioHealthMonitor
 import com.pedro.common.ConnectChecker
-import com.pedro.encoder.input.audio.MicrophoneMode
 import com.pedro.encoder.input.video.CameraHelper
+import com.pedro.encoder.input.video.CameraOpenException
 import com.pedro.library.rtmp.RtmpCamera1
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -40,7 +38,6 @@ import javax.inject.Singleton
 class RtmpStreamManager @Inject constructor(
     @ApplicationContext private val mContext: Context,
     private val mAudioHealthMonitor: AudioHealthMonitor,
-    private val mAudioCaptureManager: AudioCaptureManager,
     private val mBufferReleaseManager: BufferReleaseManager
 ) : StreamManager, ConnectChecker {
 
@@ -86,7 +83,6 @@ class RtmpStreamManager @Inject constructor(
             stopCameraPreview()
             val camera = RtmpCamera1(surfaceView, this)
             mRtmpCamera = camera
-            camera.setMicrophoneMode(MicrophoneMode.SYNC)
 
             val videoConfig = config.videoConfig
             val audioConfig = config.audioConfig
@@ -120,13 +116,6 @@ class RtmpStreamManager @Inject constructor(
             }
             mIsPrepared = true
 
-            val audioCaptureConfig = AudioCaptureConfig(
-                sampleRate = sampleRate,
-                bitrate = audioEncoderConfig.bitrate,
-                isStereo = isStereo
-            )
-            mAudioCaptureManager.initialize(audioCaptureConfig)
-
             camera.startPreview()
             mStreamState.value = StreamState.Previewing
             Timber.d(
@@ -144,7 +133,6 @@ class RtmpStreamManager @Inject constructor(
 
     override fun stopPreview() {
         mIsPrepared = false
-        mAudioCaptureManager.release()
         stopCameraPreview()
         if (mStreamState.value !is StreamState.Streaming &&
             mStreamState.value !is StreamState.Reconnecting
@@ -207,7 +195,14 @@ class RtmpStreamManager @Inject constructor(
     }
 
     override fun switchCamera() {
-        mRtmpCamera?.switchCamera()
+        try {
+            mRtmpCamera?.switchCamera()
+        } catch (e: CameraOpenException) {
+            Timber.e(e, "Failed to switch camera")
+            mStreamState.value = StreamState.Error(StreamError.CameraNotAvailable)
+        } catch (e: RuntimeException) {
+            Timber.e(e, "Failed to switch camera")
+        }
     }
 
     override fun enableTorch(enabled: Boolean) {
@@ -261,7 +256,6 @@ class RtmpStreamManager @Inject constructor(
         mShouldReconnect = false
         mIsPrepared = false
 
-        mAudioCaptureManager.release()
         mBufferReleaseManager.release()
         mAudioHealthMonitor.release()
 
@@ -419,15 +413,27 @@ class RtmpStreamManager @Inject constructor(
 
     private fun startForegroundService() {
         val intent = Intent(mContext, StreamingService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            mContext.startForegroundService(intent)
-        } else {
-            mContext.startService(intent)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                mContext.startForegroundService(intent)
+            } else {
+                mContext.startService(intent)
+            }
+        } catch (e: IllegalStateException) {
+            Timber.e(e, "Foreground service start not allowed")
+        } catch (e: SecurityException) {
+            Timber.e(e, "Foreground service start denied")
         }
     }
 
     private fun stopForegroundService() {
-        mContext.stopService(Intent(mContext, StreamingService::class.java))
+        try {
+            mContext.stopService(Intent(mContext, StreamingService::class.java))
+        } catch (e: IllegalStateException) {
+            Timber.e(e, "Failed to stop foreground service")
+        } catch (e: SecurityException) {
+            Timber.e(e, "Failed to stop foreground service")
+        }
     }
 
     private fun stopCameraPreview() {
